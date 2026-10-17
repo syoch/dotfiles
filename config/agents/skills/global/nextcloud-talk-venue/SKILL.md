@@ -130,7 +130,7 @@ GET  /healthz
 `/ctl/model` は venue の**全 session の model 列を一括更新**する（leader のモデル = venue のモデル）。
 bridge は prompt 送信時に model を渡さないので、`session.model` が唯一の真実。個別 session の切替は
 opencode の `POST /api/session/<id>/model` で直接行える。
-`/ctl/delegate` は agent 向けツール `talk-delegate` の実体で、**投稿**と**配送**を 1 回で行う
+`/ctl/delegate` は agent 向けツール `talk_delegate` の実体で、**投稿**と**配送**を 1 回で行う
 （旧「返信テキストの @role 走査 relay」は撤廃）。1 人間メッセージ起点の予算を超えると **429**
 （`{ ok:false, reason:"budget" }`）。
 

@@ -1,20 +1,22 @@
 # agents_* tools and opencode SKILL.md requirements
 
-## CORRECTION (2026-10-05): the project-scope bug is fixed
+## Project-scope bug: root cause found & fixed in dotfiles (needs rebuild)
 
-Earlier this note claimed the `agents-bridge` plugin's `agents_*` tools error out for the
-project scope (`agents_categories` -> `PROJECT_SCOPE is not defined`;
-`agents_add category="project"` -> `category 'project' not found`).
+Earlier state as of 2026-10-05: `agents_list(category="project")` and
+`agents_update(category="project", ...)` worked, but `agents_categories` (and `agents_list` with
+no category) still failed with `PROJECT_SCOPE is not defined`.
 
-**Measured 2026-10-05: both `agents_list(category="project")` and
-`agents_update(category="project", ...)` succeeded.** Treat the bug as resolved. Keep the
-manual path below only as a fallback if it ever regresses:
+**Root cause (2026-10-17):** a refactor replaced the module const `PROJECT_SCOPE` with
+`projectScope(ctx)` (project root must come from the tool ctx, not `process.cwd()`), but left
+`hasProjectScope()` and the no-category branch of `agents_list` referencing the removed
+`PROJECT_SCOPE`. Those two call sites are the only failures; the ctx-based handlers were fine.
 
-```
-<repo>/.agents/skills/<name>/SKILL.md      # flat under the project catalog root
-```
+**Fix applied** in `dotfiles/modules-hm/apps/opencode/agents.ts`: `hasProjectScope(ctx)` now uses
+`projectScope(ctx)`, `categories.execute` takes `(_args, ctx)`, and the `agents_list` no-category
+branch uses `projectScope(ctx)`. Takes effect only after `home-manager switch` (the installed
+`~/.config/opencode/tools/agents.ts` is a nix-store symlink).
 
-Extra files (e.g. `scripts/...`) may live alongside `SKILL.md` in the same skill dir.
+Fallback if it regresses: the project catalog is flat — `<repo>/.agents/skills/<name>/SKILL.md`.
 
 ## SKILL.md hard requirements (from https://opencode.ai/docs/skills/)
 
@@ -42,5 +44,3 @@ skills at once:
 ```bash
 for f in .agents/skills/*/SKILL.md; do printf '%-55s ' "$f"; head -1 "$f"; done
 ```
-
-Project-level detail lives in that project's `knowledge/skill-definition-format` memory.

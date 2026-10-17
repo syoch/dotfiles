@@ -1,11 +1,11 @@
 ---
 name: talk-venue-briefing
-description: Use when receiving a turn prompt from a NextCloud Talk venue bridge as a role agent, when wondering why no conversation history was included, or when deciding whether to answer via talk-post_post or talk-delegate. Covers the briefing header format (From: sender / To: You (role) / ---), why message bodies are intentionally omitted (a measured session was 2,074 messages / 484,663 chars), that identity comes from the talk-post plugin's system prompt injection, that history is fetched only on explicit request, and that bot-to-bot replies MUST use talk-delegate because bot-posted messages never trigger bots. Trigger keywords: Talk venue, briefing, turn prompt, From To header, no history, /ctl/session messages, context budget, role agent, talk-delegate, talk-roles, talk-post_post, bot to bot delivery.
+description: Use when receiving a turn prompt from a NextCloud Talk venue bridge as a role agent, when wondering why no conversation history was included, or when deciding whether to answer via talk_post_post or talk_delegate. Covers the briefing header format (From: sender / To: You (role) / ---), why message bodies are intentionally omitted (a measured session was 2,074 messages / 484,663 chars), that identity comes from the talk-post plugin's system prompt injection, that history is fetched only on explicit request, and that bot-to-bot replies MUST use talk_delegate because bot-posted messages never trigger bots. Trigger keywords: Talk venue, briefing, turn prompt, From To header, no history, /ctl/session messages, context budget, role agent, talk_delegate, talk_roles, talk_post_post, bot to bot delivery.
 ---
 
 ---
 name: talk-venue-briefing
-description: Use when receiving a turn prompt from a NextCloud Talk venue bridge as a role agent, or when wondering why no conversation history was included. Covers the briefing header format (From: sender / To: You (role) / ---), why message bodies are intentionally omitted (a measured session was 2,074 messages / 484,663 chars), that identity comes from the talk-post plugin's system prompt injection, and that history is fetched only on explicit request. Trigger keywords: Talk venue, briefing, turn prompt, From To header, no history, /ctl/session messages, context budget, role agent, talk-delegate, talk-roles, talk-post_post.
+description: Use when receiving a turn prompt from a NextCloud Talk venue bridge as a role agent, or when wondering why no conversation history was included. Covers the briefing header format (From: sender / To: You (role) / ---), why message bodies are intentionally omitted (a measured session was 2,074 messages / 484,663 chars), that identity comes from the talk-post plugin's system prompt injection, and that history is fetched only on explicit request. Trigger keywords: Talk venue, briefing, turn prompt, From To header, no history, /ctl/session messages, context budget, role agent, talk_delegate, talk_roles, talk_post_post.
 ---
 
 # Talk venue の briefing を読む（role エージェントの turns）
@@ -51,19 +51,19 @@ To: You (<role)>
 
 - venue の会話は chat なので、要約 1〜数行。作業内容は turn 内に持つ。
 
-## 返答の送り先（bot → bot では `talk-post_post` が届かない）
+## 返答の送り先（bot → bot では `talk_post_post` が届かない）
 
 **送り先は送信元で決める。Talk は bot の投稿に bot を起動しない（`No bots for bots`）。**
 
 | 送信元 | 返答する tool | 届く先 |
 | --- | --- | --- |
-| human | `talk-post_post` | 会話（人間に読める） |
-| **role**（leader 含む） | **`talk-delegate`** | その role の session |
+| human | `talk_post_post` | 会話（人間に読める） |
+| **role**（leader 含む） | **`talk_delegate`** | その role の session |
 
-- role からの依頼に `talk-post_post` すると、**Posted は成功でも相手 role には届かない**。
-  相手は DB を直接読むしかなく、催促される。2026-10-07 に `procon-osm` が `procon-lead` へ調査結果を `talk-post_post` で送り、`procon-lead` が DB から回収した（`procon-review` が同じ指摘）。
-- `talk-delegate` は「投稿 + 相手への配信」を同時に行う。`talk-roles` で role 名を確認してから呼ぶ。
-- 人間にも可见にしたい場合は `talk-delegate` の後 `talk-post_post` で要約を 1 行残す。
+- role からの依頼に `talk_post_post` すると、**Posted は成功でも相手 role には届かない**。
+  相手は DB を直接読むしかなく、催促される。2026-10-07 に `procon-osm` が `procon-lead` へ調査結果を `talk_post_post` で送り、`procon-lead` が DB から回収した（`procon-review` が同じ指摘）。
+- `talk_delegate` は「投稿 + 相手への配信」を同時に行う。`talk_roles` で role 名を確認してから呼ぶ。
+- 人間にも可见にしたい場合は `talk_delegate` の後 `talk_post_post` で要約を 1 行残す。
 
 ## 検証方法
 
@@ -81,10 +81,10 @@ To: You (<role)>
 | 3 | 本文を要求もせず再取得 | 明示要求なしの取得は文脈を浪費する |
 | 4 | 自分の発言を前提に会話している | 「既読」「既 replied」の情報は briefing に無い |
 | 5 | session 状態が空 | 知りたいなら `/session` 系は **`directory` フィルタが必要**。省略で 0 件 |
-| 6 | Posted したのに相手が「届いていません」と言う | `talk-post_post` は bot を起動しない。role へは `talk-delegate` |
+| 6 | Posted したのに相手が「届いていません」と言う | `talk_post_post` は bot を起動しない。role へは `talk_delegate` |
 
 ## 関連
 
-- 委任: `talk-delegate` / ロール一覧: `talk-roles` / 人間向け投稿: `talk-post_post`
+- 委任: `talk_delegate` / ロール一覧: `talk_roles` / 人間向け投稿: `talk_post_post`
 - venue の実装詳細は dotfiles の project memory `design/nextcloud-talk-venue` が正。
 - Talk 側の契約は `nextcloud-talk-webhook` を参照（`No bots for bots` の根拠）。

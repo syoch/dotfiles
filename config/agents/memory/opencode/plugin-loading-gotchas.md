@@ -6,7 +6,7 @@
 `export const FOO = "bar"` を 1 個混ぜると **ファイル全体がロード失敗**する。
 
 ```
-export const TALK_POST_TOOL = "talk-post_post"   ← これで全体が死んだ（無言で）
+export const TALK_POST_TOOL = "talk_post_post"   ← これで全体が死んだ（無言で）
 export default TalkPost                          ← 正しい形
 ```
 
@@ -16,7 +16,7 @@ export default TalkPost                          ← 正しい形
 ## 2. tool 名は `<file>_<export>`、ハイフンは保持
 
 ```
-tools/talk-post.ts の export const post  →  モデルは talk-post_post と呼ぶ
+tools/talk-post.ts の export const post  →  モデルは talk_post_post と呼ぶ
 tools/agents.ts    の export const list  →  agents_list
 ```
 

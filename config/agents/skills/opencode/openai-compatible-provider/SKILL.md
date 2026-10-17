@@ -72,6 +72,18 @@ Run: `opencode run --model myrouter/any "hi"`.
   `x-opencode-*` headers, UA, referer, and the opencode `sk-` account key, curl/bun
   still get `403 FreeTierError`, while opencode's own client passes (rate-limited).
   => gate is tied to the opencode client/account, **not** copyable by a proxy.
+- **Community workarounds / discussions**: a whole ecosystem exists — (a) header
+  injectors that impersonate the client (zen-proxy, pi-opencode-fix, dsh-zen-proxy,
+  opencode-free-proxy) and (b) "be the real client" bridges that wrap `opencode
+  serve` and re-expose OpenAI (OpenCode-Wrap, Fly143/OpenCode-Zen-free-api
+  `oc_bridge.py`, OCFreeRelay). The gate evolved: UA-only (`User-Agent:
+  opencode/...`) → +`x-opencode-session` (`400 MissingSessionID`) → hard
+  `403 FreeTierError`; header injection now fails (matches our test), and one
+  report says opencode source keys free limits by model `allowAnonymous`
+  (`packages/console/app/src/routes/zen/util/ipRateLimiter.ts`) with the header
+  check disabled. A 429 `FreeUsageLimitError` reportedly carries `Retry-After`
+  (~next 00:00 UTC); the 403 has none. See issues #42500, #42074, #42977,
+  Hermes #106495, OpenClaw #124317.
 - **The official SDK does NOT bypass it** (tested `@opencode/sdk@2.0.30`, in-process
   host, npm): with `OPENCODE_API_KEY` set to the Console key, a *paid* model
   (`opencode/deepseek-v4.1-flash`) succeeded (`finish: stop`, text returned), but a
@@ -87,3 +99,24 @@ Run: `opencode run --model myrouter/any "hi"`.
 - A router/proxy **cannot** serve `*-free` opencode.ai models; route paid models.
 - The opencode config may be a read-only Nix symlink; edit the source
   (home-manager module) and rebuild, or use `$OPENCODE_CONFIG` to test.
+
+## Picking a model in OpenCode (V1 vs V2)
+V1 sets the model **per message / per agent / per command / globally**, never as a
+sticky session switch: `session.prompt` body `model: { providerID, modelID }`
+(`POST /session/:id/message`), config `model`/`small_model`, `agent.<id>.model`,
+`command.<id>.model`, and `PATCH /config`; `PATCH /session/:id` is **title only**.
+V2 adds a real sticky `ctx.session.switchModel` (see below). To force a model per
+turn from outside, use `session.prompt(model)`; to avoid free-gated title calls,
+set `small_model`.
+
+## OpenCode V2 plugin API (has a real model switch)
+`@opencode/plugin`, `Plugin.define({ id, setup(ctx) })`, config key `plugins`
+(`{package, options}`), local dirs `.opencode/plugin|plugins/`. V1 plugin code does
+NOT run on V2 (port it; a package may export both `Plugin.define` + `server()`).
+Key APIs: `ctx.session.switchModel({ sessionID, model: { providerID, id } })`
+(sticky), `ctx.session.hook("retry", e => { e.decision = {retry,delay} })`,
+`ctx.session.hook("prompt"|"context"|"compaction"|"title", …)`,
+`ctx.generate.text({ model, prompt })` (transient, no session),
+`ctx.model.transform` / `ctx.model.default()`, `ctx.event.subscribe()`,
+`ctx.storage`, `ctx.options`, `ctx.location`. Docs:
+https://opencode.ai/v2/docs/build/plugins (+ `/migrate-v1`).
