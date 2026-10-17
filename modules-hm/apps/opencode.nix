@@ -235,7 +235,7 @@ in
         After = [ "opencode.service" ];
       };
       Service = {
-        ExecStart = "${cfg.openchamber.package}/bin/openchamber serve --port ${toString cfg.openchamber.port} --host 127.0.0.1";
+        ExecStart = "${cfg.openchamber.package}/bin/openchamber serve --port ${toString cfg.openchamber.port} --host 127.0.0.1 --foreground";
         Environment = [
           "OPENCODE_SKIP_START=true"
           # Must match the opencode service ExecStart above.
