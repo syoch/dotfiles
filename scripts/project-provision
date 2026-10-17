@@ -1,0 +1,715 @@
+#!/usr/bin/env python3
+"""
+Provision a whole project venue for the agent stack: LDAP group and role
+users, a NextCloud Talk conversation, per-role app credentials, a Deck board
+and the group-shared /shared folder.
+
+Everything except talk_bind is created here. talk_bind maps a role to an
+opencode session, and sessions do not exist until somebody starts one, so that
+step is a separate `bind` subcommand.
+
+Every step is idempotent: re-running create fills in whatever is missing and
+leaves what already exists alone.
+
+  project-provision create <project> [--roles lead,docs] [--title T] [--color C]
+  project-provision bind   <role> <session-id> [--leader]
+  project-provision status <project>
+
+Requires passwordless sudo on sv01 (it drives nextcloud-occ and ldapctl there).
+"""
+
+import argparse
+import base64
+import json
+import os
+import secrets
+import ssl
+import string
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+SV01 = ["ssh", "-o", "StrictHostKeyChecking=accept-new", "syoch@100.96.100.1"]
+CLOUD = os.environ.get("NEXTCLOUD_URL", "https://nextcloud.syoch.org")
+DB = os.environ.get("OPENCODE_DB", "/home/syoch/.local/share/opencode/opencode.db")
+CTX = ssl.create_default_context()
+
+ADMIN_DN = "uid=admin,ou=Users,dc=id,dc=syoch,dc=org"
+LDAPCTL = "/tmp/ldapctl.py"
+OCC = "/run/current-system/sw/bin/nextcloud-occ"
+NCCFG = "NEXTCLOUD_CONFIG_DIR=/var/lib/nextcloud/config"
+DEFAULT_COLOR = "0082c9"
+STACKS = ["To Do", "In Progress", "Done"]
+DECK_PERMS = "31"  # read|update|create|delete|share on the shared folder
+
+
+def log(msg: str) -> None:
+    print(msg, flush=True)
+
+
+def fail(msg: str) -> None:
+    print(f"ERROR: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+# --------------------------------------------------------------------------
+# sv01 side: LDAP + occ
+# --------------------------------------------------------------------------
+
+def remote(script: str, args=(), timeout: int = 900) -> str:
+    """Run a bash script on sv01. `args` become positional params ($1 ...)."""
+    cmd = SV01 + ["bash", "-s", "--"] + [str(a) for a in args]
+    p = subprocess.run(cmd, input=script, capture_output=True, text=True, timeout=timeout)
+    if p.returncode != 0:
+        raise RuntimeError(f"sv01 rc={p.returncode}: {p.stderr.strip()[-400:]}")
+    return p.stdout
+
+
+OCC_SH = r'''
+occ() { sudo -n -u nextcloud env NEXTCLOUD_CONFIG_DIR=/var/lib/nextcloud/config \
+        /run/current-system/sw/bin/nextcloud-occ "$@" 2>&1; }
+'''
+
+
+def occ(*args: str) -> str:
+    """Run nextcloud-occ on sv01 and return stdout.
+
+    No `shift`: the script body is only a function definition, so $1 is already
+    the first real argument.
+    """
+    body = OCC_SH + 'occ "$@"\n'
+    return remote(body, args=args)
+
+
+def ldap_password(n: int = 24) -> str:
+    return "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(n))
+
+
+LDAP_SH = r'''
+set -uo pipefail
+sudo -n cp /etc/nixos/ldap-admin-password /run/ldap-admin-pw
+sudo -n chmod 600 /run/ldap-admin-pw
+lctl() { sudo -n nix-shell -p python3Packages.ldap3 --run \
+  "python3 __LDAPCTL__ --bind-dn __DN__ --password-file /run/ldap-admin-pw $*"; }
+group="$1"
+lctl ensure-group "$group" >/dev/null 2>&1 || true
+while IFS='|' read -r uid pw; do
+  [ -z "$uid" ] && continue
+  # ensure-agent is a no-op for an existing uid, so set-password must always
+  # follow; otherwise the app-password mint runs with a stale password and
+  # yields a limited token that fails OCS auth with 401.
+  lctl ensure-agent "$uid" --group "$group" --password "$pw" >/dev/null 2>&1 || true
+  lctl set-password "$uid" --password "$pw" >/dev/null 2>&1 \
+    && echo "$uid|ok" || echo "$uid|FAILED"
+done <<'ROLES'
+__ROLES__
+ROLES
+sudo -n rm -f /run/ldap-admin-pw
+'''
+
+
+def ensure_ldap(group: str, roles: dict[str, str]) -> None:
+    """Create the group and each role user. roles maps uid -> generated password."""
+    body = (LDAP_SH.replace("__LDAPCTL__", LDAPCTL).replace("__DN__", ADMIN_DN)
+            .replace("__ROLES__", "".join(f"{u}|{p}\n" for u, p in roles.items())))
+    out = remote(body, args=[group])
+    for line in out.splitlines():
+        if "|" not in line:
+            continue
+        uid, status = line.split("|", 1)
+        if status.strip() != "ok":
+            fail(f"LDAP setup failed for {uid}")
+
+
+def flush_nextcloud_ldap_cache() -> None:
+    """Drop NextCloud's cached view of the directory.
+
+    Required after creating users. NextCloud caches LDAP lookups in its Redis
+    (keys like `LDAP-user_ldap-s01-<hash>`), including negative entries for a
+    uid that did not exist a moment ago. Authenticate straight after creating an
+    account and it reads that stale "no such user" and answers 401 -- which looks
+    exactly like a bad password and sends you hunting for the wrong bug.
+
+    The Redis instance is NextCloud's own (cache and locks only), so a flush is
+    safe; it just costs one cache refill.
+    """
+    remote(
+        "sudo -n /run/current-system/sw/bin/redis-cli -s /run/redis-nextcloud/redis.sock "
+        "flushall >/dev/null 2>&1; "
+        "sudo -n systemctl restart phpfpm-nextcloud >/dev/null 2>&1; "
+        "echo flushed"
+    )
+
+
+# --------------------------------------------------------------------------
+# NextCloud side
+# --------------------------------------------------------------------------
+
+def ocs(path: str, uid: str, secret: str, timeout: int = 30):
+    req = urllib.request.Request(CLOUD + path)
+    req.add_header("OCS-APIRequest", "true")
+    req.add_header("Authorization", "Basic " + base64.b64encode(f"{uid}:{secret}".encode()).decode())
+    req.add_header("User-Agent", "Mozilla/5.0")
+    with urllib.request.urlopen(req, timeout=timeout, context=CTX) as r:
+        return r.status, r.read().decode()
+
+
+def dav(uid: str, secret: str, method: str, path: str, body: bytes | None = None, depth: str | None = None):
+    auth = "Basic " + base64.b64encode(f"{uid}:{secret}".encode()).decode()
+    req = urllib.request.Request(f"{CLOUD}/remote.php/dav/files/{uid}{path}", data=body, method=method)
+    req.add_header("Authorization", auth)
+    req.add_header("User-Agent", "Mozilla/5.0")
+    if body is not None:
+        req.add_header("Content-Type", "application/xml")
+    if depth:
+        req.add_header("Depth", depth)
+    with urllib.request.urlopen(req, timeout=30, context=CTX) as r:
+        return r.status, r.read().decode(errors="replace")
+
+
+def ocs_post(path: str, uid: str, secret: str, params: dict) -> dict:
+    """Form POST to an OCS endpoint. Returns the parsed `ocs` object."""
+    auth = "Basic " + base64.b64encode(f"{uid}:{secret}".encode()).decode()
+    req = urllib.request.Request(CLOUD + path, data=urllib.parse.urlencode(params).encode(), method="POST")
+    req.add_header("OCS-APIRequest", "true")
+    req.add_header("Authorization", auth)
+    req.add_header("Content-Type", "application/x-www-form-urlencoded")
+    req.add_header("Accept", "application/json")
+    req.add_header("User-Agent", "Mozilla/5.0")
+    with urllib.request.urlopen(req, timeout=30, context=CTX) as r:
+        return json.loads(r.read().decode())["ocs"]
+
+
+def ocs_put(path: str, uid: str, secret: str, params: dict) -> dict:
+    auth = "Basic " + base64.b64encode(f"{uid}:{secret}".encode()).decode()
+    req = urllib.request.Request(CLOUD + path, data=urllib.parse.urlencode(params).encode(), method="PUT")
+    req.add_header("OCS-APIRequest", "true")
+    req.add_header("Authorization", auth)
+    req.add_header("Content-Type", "application/x-www-form-urlencoded")
+    req.add_header("Accept", "application/json")
+    req.add_header("User-Agent", "Mozilla/5.0")
+    with urllib.request.urlopen(req, timeout=30, context=CTX) as r:
+        return json.loads(r.read().decode())["ocs"]
+
+
+def ocs_get(path: str, uid: str, secret: str) -> dict:
+    _, body = ocs(path, uid, secret)
+    return json.loads(body)["ocs"]
+
+
+def mint_app_password(uid: str, ldap_pw: str) -> str:
+    """Mint a scoped app password, returning the secret.
+
+    Runs on sv01 because occ lives there.
+
+    The LDAP password travels inside the script body, which goes over ssh's
+    stdin. Passing it through the subprocess environment instead looks natural
+    but silently yields an empty password: ssh does not forward environment
+    variables unless SendEnv is configured, so occ then sees no password,
+    refuses, and issues a *limited* token that fails OCS auth with 401.
+
+    Interpolating rather than using argv keeps it out of `ps`, which is why the
+    password-file flag exists elsewhere in this codebase.
+    """
+    sh = OCC_SH + (
+        f'OUT=$(sudo -n -u nextcloud env NEXTCLOUD_CONFIG_DIR=/var/lib/nextcloud/config '
+        f'NC_PASS=\'{ldap_pw}\' {OCC} user:auth-tokens:add "$1" '
+        '--name opencode-agent --password-from-env 2>&1)\n'
+        "printf '%s' \"$OUT\" | tail -n 1 | tr -d '\\r'\n"
+    )
+    p = subprocess.run(
+        SV01 + ["bash", "-s", "--", uid], input=sh, capture_output=True, text=True, timeout=300,
+    )
+    if p.returncode != 0:
+        raise RuntimeError(f"mint failed for {uid}: {p.stderr.strip()[-200:]}")
+    return p.stdout.strip()
+
+
+def trigger_provisioning(uid: str, ldap_pw: str) -> None:
+    """One authenticated request makes NextCloud create the LDAP-backed account.
+
+    This must happen before talk:room:add, which needs the account to exist.
+    """
+    ocs("/ocs/v2.php/cloud/user?format=json", uid, ldap_pw)
+
+
+def list_rooms(uid: str, secret: str) -> list[dict]:
+    data = ocs_get("/ocs/v2.php/apps/spreed/api/v4/room?format=json", uid, secret)["data"]
+    return data if isinstance(data, list) else []
+
+
+def create_venue(title: str, group: str, lead: str, roles: list[str], lead_secret: str) -> str:
+    """Ensure a Talk conversation exists for this project and return its token.
+
+    The token is resolved by listing rooms and matching the name, not by parsing
+    occ's output: the listing is authoritative, it works on a re-run when the
+    room already exists, and it avoids depending on occ's message format.
+    """
+    before = {r["token"] for r in list_rooms(lead, lead_secret)}
+    matches = [r for r in list_rooms(lead, lead_secret) if r.get("name") == title]
+
+    if matches:
+        # Highest room id wins: a re-created room supersedes the old one.
+        best = max(matches, key=lambda r: int(r.get("id") or 0))
+        log(f"    reusing existing room token={best['token']}")
+        return best["token"]
+
+    occ("talk:room:create", title, f"--group={group}", f"--owner={lead}",
+        f"--user={','.join(roles)}")
+
+    matches = [r for r in list_rooms(lead, lead_secret)
+               if r.get("name") == title and r["token"] not in before]
+    if not matches:
+        matches = [r for r in list_rooms(lead, lead_secret) if r.get("name") == title]
+    if not matches:
+        fail(f"talk:room:create reported success but no room named {title!r} is visible")
+    best = max(matches, key=lambda r: int(r.get("id") or 0))
+    return best["token"]
+
+
+def ensure_shared_folder(lead: str, secret: str, group: str) -> None:
+    """Create /shared in the lead's account and share it with the group."""
+    exists = False
+    try:
+        dav(lead, secret, "PROPFIND", "/shared",
+            b'<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:displayname/></d:prop></d:propfind>',
+            depth="0")
+        exists = True
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+
+    if not exists:
+        dav(lead, secret, "MKCOL", "/shared")
+
+    current = ocs_get(f"/ocs/v2.php/apps/files_sharing/api/v1/shares?path=%2Fshared&reshares=true&format=json",
+                      lead, secret)["data"]
+    if any(s.get("share_type") == 1 and s.get("share_with") == group for s in current):
+        return
+    res = ocs_post("/ocs/v2.php/apps/files_sharing/api/v1/shares", lead, secret, {
+        "path": "/shared", "shareType": "1", "shareWith": group,
+        "permissions": DECK_PERMS, "note": "venue shared folder",
+    })
+    if res["meta"]["statuscode"] != 200:
+        fail(f"could not share /shared with {group}: {res['meta']}")
+
+
+def ensure_board(title: str, lead: str, secret: str, group: str, color: str) -> int:
+    boards = ocs_get("/ocs/v2.php/apps/deck/api/v1.0/boards?format=json", lead, secret)["data"]
+    hit = next((b for b in boards if b.get("title") == title), None)
+    if hit:
+        board_id = hit["id"]
+    else:
+        # title and color are both non-nullable in BoardOcsController::create.
+        res = ocs_post("/ocs/v2.php/apps/deck/api/v1.0/boards?format=json", lead, secret,
+                       {"title": title, "color": color})
+        if res["meta"]["statuscode"] != 200:
+            fail(f"could not create board: {res['meta']}")
+        board_id = res["data"]["id"]
+
+    deck = ocs_get(f"/ocs/v2.php/apps/deck/api/v1.0/stacks/{board_id}?format=json", lead, secret)
+    stacks = deck["data"] if deck["meta"]["statuscode"] == 200 else []
+    titles = {s["title"] for s in stacks}
+    for order, name in enumerate(STACKS):
+        if name in titles:
+            continue
+        res = ocs_post("/ocs/v2.php/apps/deck/api/v1.0/stacks?format=json", lead, secret,
+                       {"title": name, "boardId": str(board_id), "order": str(order)})
+        if res["meta"]["statuscode"] != 200:
+            fail(f"could not create stack {name}: {res['meta']}")
+
+    # Mark Done as the done column so `mine` can treat it as finished.
+    done = next((s for s in ocs_get(f"/ocs/v2.php/apps/deck/api/v1.0/stacks/{board_id}?format=json",
+                                    lead, secret)["data"] if s["title"] == "Done"), None)
+    if done and not done.get("isDoneColumn"):
+        ocs_put(f"/ocs/v2.php/apps/deck/api/v1.0/stacks/{done['id']}/done?format=json",
+                lead, secret, {"boardId": str(board_id), "isDone": "true"})
+
+    # Group ACL: one entry makes every member of the project group able to write.
+    board = ocs_get(f"/ocs/v2.php/apps/deck/api/v1.0/board/{board_id}?format=json", lead, secret)["data"]
+    has_group = any(a.get("type") == 1 and (a.get("participant") or {}).get("uid") == group
+                    for a in (board.get("acl") or []))
+    if not has_group:
+        res = ocs_post(f"/ocs/v2.php/apps/deck/api/v1.0/boards/{board_id}/acl?format=json",
+                       lead, secret, {"type": "1", "participant": group, "permissionEdit": "true",
+                                      "permissionShare": "true", "permissionManage": "false"})
+        if res["meta"]["statuscode"] != 200:
+            fail(f"could not grant the group ACL: {res['meta']}")
+    return board_id
+
+
+# --------------------------------------------------------------------------
+# talk_bind
+# --------------------------------------------------------------------------
+
+def upsert_bind(session_id: str, token: str, uid: str, secret: str, leader: bool) -> None:
+    import sqlite3
+    import time
+    con = sqlite3.connect(DB, timeout=15)
+    now = int(time.time())
+    try:
+        row = con.execute(
+            "SELECT talk_token, last_message_id FROM talk_bind WHERE session_id = ?", (session_id,)
+        ).fetchone()
+        cursor = row[1] if row else None
+        if cursor is None:
+            # Start at the current head so the receiver does not replay history.
+            try:
+                _, body = ocs(
+                    f"/ocs/v2.php/apps/spreed/api/v1/chat/{token}?lookIntoFuture=0&limit=1&format=json",
+                    uid, secret, timeout=40)
+                data = json.loads(body)["ocs"]["data"]
+                ids = [m["id"] for m in data]
+                cursor = str(max(ids)) if ids else "0"
+            except Exception:
+                cursor = "0"
+        con.execute(
+            "INSERT INTO talk_bind (session_id, talk_token, uid, secret, description,"
+            " is_leader, last_message_id, created_at, updated_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?)"
+            " ON CONFLICT(session_id) DO UPDATE SET talk_token=excluded.talk_token,"
+            " uid=excluded.uid, secret=excluded.secret, is_leader=excluded.is_leader,"
+            " last_message_id=COALESCE(talk_bind.last_message_id, excluded.last_message_id),"
+            " updated_at=excluded.updated_at",
+            (session_id, token, uid, secret, "", 1 if leader else 0, cursor, now, now),
+        )
+        con.commit()
+    finally:
+        con.close()
+
+
+# --------------------------------------------------------------------------
+
+# --------------------------------------------------------------------------
+# opencode session
+# --------------------------------------------------------------------------
+
+OC_BASE = os.environ.get("OPENCODE_URL", "http://127.0.0.1:12000")
+
+
+def create_session(directory: str, title: str) -> str:
+    """Create an opencode session so the role has something to be prompted into."""
+    url = f"{OC_BASE}/session?directory={urllib.parse.quote(directory)}"
+    req = urllib.request.Request(
+        url, data=json.dumps({"title": title}).encode(), method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read().decode())["id"]
+
+
+def delete_session(session_id: str, directory: str) -> None:
+    url = f"{OC_BASE}/session/{session_id}?directory={urllib.parse.quote(directory)}"
+    req = urllib.request.Request(url, method="DELETE")
+    try:
+        urllib.request.urlopen(req, timeout=30)
+    except urllib.error.HTTPError:
+        pass
+
+
+# --------------------------------------------------------------------------
+# manifest
+# --------------------------------------------------------------------------
+
+def manifest_path(group: str) -> str:
+    return os.path.expanduser(f"~/.config/talk-venue/{group}.json")
+
+
+def load_manifest(group: str) -> dict:
+    path = manifest_path(group)
+    if not os.path.exists(path):
+        fail(f"no manifest for {group}; nothing has been provisioned for it")
+    return json.load(open(path))
+
+
+def save_manifest(m: dict) -> None:
+    path = manifest_path(m["group"])
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as fh:
+        json.dump(m, fh, indent=1)
+    os.chmod(path, 0o600)
+
+
+# --------------------------------------------------------------------------
+# steps
+# --------------------------------------------------------------------------
+
+def step_role(project: str, group: str, suffix: str, directory: str, title: str):
+    """One role: LDAP user, NextCloud account, credential, opencode session.
+
+    Returns a dict describing the role. The session is created here because a
+    project starts with its lead, and a lead without a session cannot be
+    prompted at all.
+    """
+    uid = f"{group}-{suffix}"
+    log(f"  [{suffix}] LDAP user {uid}")
+    pw = ldap_password()
+    ensure_ldap(group, {uid: pw})
+    # NextCloud caches LDAP lookups; without this the first auth after creating
+    # the account reads a stale negative entry and fails with 401.
+    flush_nextcloud_ldap_cache()
+
+    log(f"  [{suffix}] NextCloud account")
+    trigger_provisioning(uid, pw)
+
+    log(f"  [{suffix}] app password")
+    app = mint_app_password(uid, pw)
+    if len(app) < 20:
+        fail(f"mint produced a short secret for {uid}")
+    try:
+        ocs("/ocs/v2.php/cloud/user?format=json", uid, app)
+    except urllib.error.HTTPError as e:
+        fail(f"{uid}: fresh app password fails OCS auth (HTTP {e.code})")
+
+    log(f"  [{suffix}] opencode session in {directory}")
+    session = create_session(directory, title)
+    # talk_bind is written by the caller, once the conversation token exists.
+    log(f"    {uid} session={session}")
+
+    return {"uid": uid, "secret": app, "session": session, "suffix": suffix}
+
+
+def step_talk_room(group: str, lead: str, lead_secret: str, title: str) -> str:
+    """A Talk conversation owned by the lead, with the project group invited."""
+    token = create_venue(title, group, lead, [lead], lead_secret)
+    log(f"  talk room token={token} (owner {lead})")
+    return token
+
+
+def step_deck_board(group: str, lead: str, lead_secret: str, title: str, color: str) -> int:
+    """A Deck board owned by the lead, editable by every group member."""
+    board = ensure_board(title, lead, lead_secret, group, color)
+    log(f"  deck board id={board} (owner {lead}, group ACL)")
+    return board
+
+
+def step_shared_folder(group: str, lead: str, lead_secret: str) -> None:
+    """/shared in the lead's account, read-write for the whole group."""
+    ensure_shared_folder(lead, lead_secret, group)
+    log(f"  /shared shared with {group}")
+
+
+# --------------------------------------------------------------------------
+
+def cmd_create(a) -> None:
+    project = a.project
+    group = project.lower()
+    lead = f"{group}-lead"
+    title = a.title or project
+    directory = os.path.expanduser(a.dir or f"~/ghq/github.com/syoch/{group}")
+
+    log(f"project {project!r}  group={group}  directory={directory}")
+
+    log("\n1/4 lead role")
+    role = step_role(project, group, "lead", directory, title)
+    m = {"project": project, "group": group, "token": None, "board_id": None,
+         "directory": directory, "title": title, "lead": lead,
+         "roles": {lead: {"secret": role["secret"], "session": role["session"]}}}
+
+    log("\n2/4 Talk conversation")
+    m["token"] = step_talk_room(group, lead, role["secret"], title)
+    # The token is known only now, so point the bound session at it.
+    fix_token(m["roles"][lead]["session"], m["token"], lead, role["secret"], True)
+
+    log("\n3/4 Deck board")
+    m["board_id"] = step_deck_board(group, lead, role["secret"], title, a.color)
+
+    log("\n4/4 shared folder")
+    step_shared_folder(group, lead, role["secret"])
+
+    save_manifest(m)
+    log(f"\nmanifest -> {manifest_path(group)}")
+    log(f"venue is live: talk token {m['token']}, board {m['board_id']}, session {role['session']}")
+
+
+def fix_token(session_id: str, token: str, uid: str, secret: str, leader: bool) -> None:
+    upsert_bind(session_id, token, uid, secret, leader)
+
+
+def cmd_add_role(a) -> None:
+    group = a.project.lower()
+    m = load_manifest(group)
+    uid = f"{group}-{a.suffix}"
+    if uid in m["roles"]:
+        fail(f"{uid} is already provisioned for {group}")
+    log(f"adding {uid} to {m['project']!r}")
+    role = step_role(m["project"], group, a.suffix, m["directory"], m["title"])
+    m["roles"][uid] = {"secret": role["secret"], "session": role["session"]}
+    fix_token(role["session"], m["token"], uid, role["secret"], a.suffix == "lead")
+    # Put them in the conversation.
+    occ("talk:room:add", m["token"], f"--user={uid}")
+    save_manifest(m)
+    log(f"  {uid} added to room {m['token']}")
+
+
+def cmd_bind(a) -> None:
+    group = a.role.rsplit("-", 1)[0]
+    m = load_manifest(group)
+    if a.role not in m["roles"]:
+        fail(f"{a.role} is not in {group}'s manifest")
+    upsert_bind(a.session_id, m["token"], a.role, m["roles"][a.role]["secret"],
+                a.leader or a.role == m["lead"])
+    log(f"bound {a.role} -> {a.session_id}")
+
+
+def cmd_status(a) -> None:
+    import sqlite3
+    m = load_manifest(a.project.lower())
+    log(f"{m['project']}  group={m['group']}  dir={m['directory']}")
+    log(f"  talk token : {m['token']}")
+    log(f"  deck board : {m['board_id']}")
+    con = sqlite3.connect(DB, timeout=10)
+    bound = dict(con.execute(
+        "SELECT uid, session_id FROM talk_bind WHERE talk_token = ?", (m["token"],)).fetchall())
+    for uid, info in m["roles"].items():
+        mark = "bound  " if uid in bound else "UNBOUND"
+        lead = " (lead)" if uid == m["lead"] else ""
+        log(f"  {mark} {uid:26} {bound.get(uid, info['session'])}{lead}")
+
+
+def cmd_teardown(a) -> None:
+    """Undo everything create did, so a test run leaves nothing behind."""
+    m = load_manifest(a.project.lower())
+    if not (a.yes or a.force):
+        fail("refusing to tear down without --yes")
+    group, lead = m["group"], m["lead"]
+
+    log("stopping opencode sessions")
+    for uid, info in m["roles"].items():
+        delete_session(info["session"], m["directory"])
+
+    log("removing talk_bind rows")
+    import sqlite3
+    con = sqlite3.connect(DB, timeout=15)
+    for uid, info in m["roles"].items():
+        con.execute("DELETE FROM talk_bind WHERE uid = ?", (uid,))
+    con.commit()
+    con.close()
+
+    if m["board_id"]:
+        log(f"deleting deck board {m['board_id']}")
+        delete_board(lead, m["roles"][lead]["secret"], m["board_id"])
+
+    if m["token"]:
+        log(f"deleting talk room {m['token']}")
+        occ("talk:room:delete", m["token"])
+
+    log(f"deleting /shared from {lead}")
+    delete_shared_folder(lead, m["roles"][lead]["secret"])
+
+    log("deleting NextCloud auth tokens")
+    for uid, info in m["roles"].items():
+        for tid in auth_token_ids(uid):
+            occ("user:auth-tokens:delete", uid, str(tid))
+
+    log("deleting LDAP users and the group")
+    for uid in m["roles"]:
+        delete_ldap_user(uid)
+    delete_ldap_group(group)
+
+    os.remove(manifest_path(group))
+    log(f"\nmanifest removed. {m['project']} is gone.")
+
+
+def delete_board(lead: str, secret: str, board_id: int) -> None:
+    # This is Deck's NON-ocs route, and without OCS-APIRequest the request is
+    # treated as a browser call and rejected with 412 (CSRF check failed).
+    req = urllib.request.Request(f"{CLOUD}/index.php/apps/deck/boards/{board_id}", method="DELETE")
+    req.add_header("Authorization", "Basic " + base64.b64encode(f"{lead}:{secret}".encode()).decode())
+    req.add_header("OCS-APIRequest", "true")
+    req.add_header("User-Agent", "Mozilla/5.0")
+    try:
+        urllib.request.urlopen(req, timeout=30)
+    except urllib.error.HTTPError as e:
+        log(f"    board delete HTTP {e.code}")
+
+
+def delete_shared_folder(lead: str, secret: str) -> None:
+    req = urllib.request.Request(f"{CLOUD}/remote.php/dav/files/{lead}/shared", method="DELETE")
+    req.add_header("Authorization", "Basic " + base64.b64encode(f"{lead}:{secret}".encode()).decode())
+    req.add_header("User-Agent", "Mozilla/5.0")
+    try:
+        urllib.request.urlopen(req, timeout=30)
+    except urllib.error.HTTPError as e:
+        log(f"    folder delete HTTP {e.code}")
+
+
+def auth_token_ids(uid: str) -> list[int]:
+    out = remote(OCC_SH + 'occ user:auth-tokens:list "$1" 2>/dev/null\n', args=[uid])
+    ids = []
+    for line in out.splitlines():
+        cols = [c.strip() for c in line.split("|")]
+        if len(cols) >= 2 and cols[0].isdigit():
+            ids.append(int(cols[0]))
+    return ids
+
+
+def delete_ldap_user(uid: str) -> None:
+    sh = r'''
+set -uo pipefail
+sudo -n cp /etc/nixos/ldap-admin-password /run/ldap-admin-pw
+sudo -n chmod 600 /run/ldap-admin-pw
+sudo -n nix-shell -p python3Packages.ldap3 --run "python3 __LDAPCTL__ \
+  --bind-dn __DN__ --password-file /run/ldap-admin-pw delete-user $1"
+sudo -n rm -f /run/ldap-admin-pw
+'''.replace("__LDAPCTL__", LDAPCTL).replace("__DN__", ADMIN_DN)
+    remote(sh, args=[uid])
+
+
+def delete_ldap_group(group: str) -> None:
+    sh = r'''
+set -uo pipefail
+sudo -n cp /etc/nixos/ldap-admin-password /run/ldap-admin-pw
+sudo -n chmod 600 /run/ldap-admin-pw
+sudo -n nix-shell -p python3Packages.ldap3 --run "python3 __LDAPCTL__ \
+  --bind-dn __DN__ --password-file /run/ldap-admin-pw delete-group $1"
+sudo -n rm -f /run/ldap-admin-pw
+'''.replace("__LDAPCTL__", LDAPCTL).replace("__DN__", ADMIN_DN)
+    remote(sh, args=[group])
+
+
+# --------------------------------------------------------------------------
+
+def main() -> None:
+    ap = argparse.ArgumentParser(
+        prog="project-provision",
+        description="Provision a project venue: lead role, Talk room, Deck board, shared folder.",
+    )
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    c = sub.add_parser("create", help="create a project venue (lead only)")
+    c.add_argument("project")
+    c.add_argument("--title", help="Talk room and Deck board title (default: project name)")
+    c.add_argument("--dir", help="working directory for the session (default: ~/ghq/github.com/syoch/<group>)")
+    c.add_argument("--color", default=DEFAULT_COLOR, help="Deck board colour, no #")
+    c.set_defaults(fn=cmd_create)
+
+    r = sub.add_parser("add-role", help="add another role to an existing project")
+    r.add_argument("project")
+    r.add_argument("suffix")
+    r.set_defaults(fn=cmd_add_role)
+
+    b = sub.add_parser("bind", help="attach a role to an existing opencode session")
+    b.add_argument("role")
+    b.add_argument("session_id")
+    b.add_argument("--leader", action="store_true")
+    b.set_defaults(fn=cmd_bind)
+
+    s = sub.add_parser("status", help="show what exists for a project")
+    s.add_argument("project")
+    s.set_defaults(fn=cmd_status)
+
+    t = sub.add_parser("teardown", help="undo everything create did")
+    t.add_argument("project")
+    t.add_argument("--yes", action="store_true", help="required: this deletes real state")
+    t.add_argument("--force", action="store_true", help="alias for --yes")
+    t.set_defaults(fn=cmd_teardown)
+
+    args = ap.parse_args()
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main()

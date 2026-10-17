@@ -1,0 +1,90 @@
+dn: dc=id,dc=syoch,dc=org
+objectClass: top
+objectClass: dcObject
+objectClass: organization
+o: syoch
+dc: id
+
+dn: ou=Users,dc=id,dc=syoch,dc=org
+objectClass: top
+objectClass: organizationalUnit
+ou: Users
+
+dn: ou=Groups,dc=id,dc=syoch,dc=org
+objectClass: top
+objectClass: organizationalUnit
+ou: Groups
+
+dn: ou=Services,dc=id,dc=syoch,dc=org
+objectClass: top
+objectClass: organizationalUnit
+ou: Services
+
+# Counters live here rather than in ou=Groups so a group search never has to
+# filter device entries out.
+dn: ou=Meta,dc=id,dc=syoch,dc=org
+objectClass: top
+objectClass: organizationalUnit
+ou: Meta
+
+# The data-DB rootDN. It has to be a person entry rather than a domain entry:
+# slapd requires the RDN attribute to be present, and `organization` does not
+# allow `cn`, so `cn=admin,dc=...` would be rejected as an object class
+# violation.
+dn: uid=admin,ou=Users,dc=id,dc=syoch,dc=org
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+objectClass: posixAccount
+uid: admin
+cn: admin
+sn: admin
+displayName: syoch (LDAP admin)
+uidNumber: 9999
+gidNumber: 10000
+homeDirectory: /var/empty/admin
+loginShell: /usr/bin/false
+userPassword: @ADMIN_PASSWORD@
+
+dn: uid=nextcloud,ou=Services,dc=id,dc=syoch,dc=org
+objectClass: top
+objectClass: person
+objectClass: organizationalPerson
+objectClass: inetOrgPerson
+uid: nextcloud
+cn: NextCloud
+sn: NextCloud
+displayName: NextCloud
+userPassword: @NEXTCLOUD_PASSWORD@
+
+dn: cn=lastUID,ou=Meta,dc=id,dc=syoch,dc=org
+objectClass: top
+objectClass: device
+cn: lastUID
+serialNumber: 10000
+
+dn: cn=lastGID,ou=Meta,dc=id,dc=syoch,dc=org
+objectClass: top
+objectClass: device
+cn: lastGID
+serialNumber: 10002
+
+dn: cn=Admins,ou=Groups,dc=id,dc=syoch,dc=org
+objectClass: top
+objectClass: posixGroup
+cn: Admins
+gidNumber: 10000
+
+dn: cn=Everyone,ou=Groups,dc=id,dc=syoch,dc=org
+objectClass: top
+objectClass: posixGroup
+cn: Everyone
+gidNumber: 10001
+
+dn: cn=Services,ou=Groups,dc=id,dc=syoch,dc=org
+objectClass: top
+objectClass: posixGroup
+cn: Services
+gidNumber: 10002
+memberUid: nextcloud

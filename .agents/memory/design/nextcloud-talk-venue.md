@@ -884,3 +884,26 @@ nnctrobo 側の LDAP 実装（`~/ghq/github.com/nnctroboticsclub/infrastructure`
   （dotfiles 2 セッションで実測確認）。talk_bind を情報源に移す必要がある。
 - 付記: nudge の promptAsync は SDK v1 に delivery 型が無く未指定のまま
   （idle 直後の race は軽微と判断し放置）。
+
+## dotfiles venue に role を追加 (2026-10-17)
+
+既存セッションを既存 venue の role として参加させた（project-provision は manifest
+必須のため使えず、関数を import して手順を再現）。
+
+- 追加: `dotfiles-ocdesk` → ses_ebdf97f06ffe2YxEu13E5oSchz (ocdesk リポジトリ)
+        `dotfiles-portal` → ses_eb8a282cdffe4lhKdbt98Tm7PP (infrastructure リポジトリ)
+- venue: Talk token `sqj77k3e`、LDAP グループ `dotfiles`
+- 手順: `ensure_ldap(dotfiles, {uid: pw})`（= ensure-agent --group で LDAP グループにも追加）
+  → `flush_nextcloud_ldap_cache()` → `trigger_provisioning` → `mint_app_password`
+  → `upsert_bind(session, sqj77k3e, uid, secret, False)`
+- 検証: LDAP グループ / room participants / talk_bind すべてに反映。receiver は
+  10 秒で新 binding を検出して long-poll 開始。
+
+### 重要な発見
+**LDAP グループに追加しても Talk ルームには自動追加されない。** 追加後も receiver が
+HTTP 404（ルーム未参加）→ `occ talk:room:add <token> --user=<uid>` を明示実行して解決。
+「group 連携ルーム」という想定は成立しなかった（ルームは group 非連携。要確認）。
+
+### 補足
+`project-provision` に「既存セッションを既存 venue の role として bind する」経路が
+無い（manifest 前提）。今回の手順は再利用価値があるので skill 化候補。
