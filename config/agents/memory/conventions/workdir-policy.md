@@ -20,5 +20,18 @@
    一致しなければ、自分の操作以外（他エージェント）が同時に作用した証拠。
 5. 他プロジェクトの資産が消失していた場合は、他エージェントの並行掃除と解釈してよい（2026-10-01 の運用実績）。
 
-`conventions/workdir-policy.md` の /tmp/opencode 直下禁止: プロジェクト別サブディIR (`/tmp/opencode/<project>/`) を使う。長いコマンドは必ず一時スクリプト経由。
+`conventions/workdir-policy.md` の /tmp/opencode 直下禁止: プロジェクト別サブディレクトリ (`/tmp/opencode/<project>/`) を使う。長いコマンドは必ず一時スクリプト経由。
 `conventions/readonly-mount-not-boundary.md`: `:ro` mount は secret/forbidden data を読ませないのに使えない。Read only shrinks writes, not reads. Mount only necessary paths.
+
+## 所有権の判定はセッション DB で行う（`ls`/`grep` の一致は誤検知）
+
+`/tmp/opencode` を掃除・昇格する前に、「このディレクトリのセッションが実際に触ったか」を
+opencode のセッション DB で判定する。
+
+- DB: `~/.local/share/opencode/opencode-stable.db`（`session.directory` で cwd を絞る）。
+- **`ls`/`grep` の出力一致は誤検知**（他プロジェクトの `ls /tmp/opencode` 出力に全ファイルが載る）。
+  `part.data` を JSON パースし、`type=='tool'` の `state.input` に現れるパスだけを「そのセッションが
+  能動的に作成/使用した」とみなす（`state.output` は除外）。
+- 稼働中プロセス（`ps aux | grep /tmp/opencode`）と pid ファイルを先に確認。`/tmp/opencode/pgdata`
+  + `pgsock` のような共有サービスは特定プロジェクト所有なので触らない（`postmaster.pid` は自己診断
+  コマンドの自己マッチで誤帰属しやすい）。

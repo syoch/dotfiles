@@ -8,7 +8,7 @@ ImportError: libstdc++.so.6: cannot open shared object file: No such file or dir
 
 **`nix shell nixpkgs#stdenv.cc.cc.lib` を足しても直らない。** nix shell の LD_LIBRARY_PATH が python に伝播しないため。
 
-**qk solution は LD_LIBRARY_PATH を直接指定すること。**
+**解決策は LD_LIBRARY_PATH を直接指定すること。**
 
 ```bash
 ls -d /nix/store/*gcc*-lib/lib/libstdc++.so.6 | head -1
@@ -21,6 +21,6 @@ LD_LIBRARY_PATH=/nix/store/<gcc-lib のパス>/lib /tmp/opencode/pw-venv/bin/pyt
 
 - `nix shell <pkg> -c 'a && b'` は動かない。`-c` は 1 つのプログラムを取るだけ。`nix shell ... -c bash -c 'a && b'` とする
 - venv は `nix shell nixpkgs#python3 -c bash -c 'python3 -m venv <dir> && <dir>/bin/pip -q install playwright'`
-- `nixpkgs#libstdcxx` という属性は存在しない（`libsigcxx` をcheduler される）
+- `nixpkgs#libstdcxx` という属性は存在しない（`libsigcxx` を提案される）
 
 関連: global skill `nix-playwright-e2e-setup`（CDP に接続する手順は正しい。venv の libstdc++ だけが抜けている）
