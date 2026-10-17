@@ -1,4 +1,9 @@
-{ pkgs, ... }:
+{
+  pkgs,
+  config,
+  inputs,
+  ...
+}:
 {
   home.username = "syoch";
   home.homeDirectory = "/home/syoch";
@@ -9,7 +14,19 @@
 
   imports = [
     ./audio.nix
+    inputs.ocdesk.homeManagerModules.ocdesk
   ];
+
+  # ocdesk control plane (model catalog + per-project fallback policy). Its
+  # home-manager module also places the opencode free-fallback plugin; the
+  # opencode service gets OCDESK_URL from modules-hm/apps/opencode.nix.
+  services.ocdesk = {
+    enable = true;
+    opencodeDb = "${config.home.homeDirectory}/.local/share/opencode/opencode.db";
+    # OpenCode V2 needs the V2 plugin implementation; the ocdesk module default
+    # still bundles the V1 plugin.ts. Point it at the V2 bundle.
+    plugin.package = pkgs.free-fallback-v2;
+  };
 
   #* Desktop environment
   hm-module.theme-setting.enable = true;
@@ -58,11 +75,12 @@
     # pkgs.nix-auth
   ];
   hm-module.opencode.enable = true;
-  hm-module.opencode.package = pkgs.unstable.opencode;
+  hm-module.opencode.package = pkgs.opencode2;
   hm-module.opencode.tasks.enable = true;
   hm-module.opencode.agents.enable = true;
   hm-module.opencode.design-agent.enable = true;
   hm-module.opencode.memory-tool.enable = true;
   hm-module.opencode.global-agents.enable = true;
+  hm-module.opencode.free-fallback.enable = true;
   programs.zsh.shellAliases."opencode" = "OPENCODE_ENABLE_EXA=1 opencode";
 }

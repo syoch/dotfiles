@@ -57,6 +57,39 @@ in
       '';
     };
 
+    free-fallback = {
+      enable = mkEnableOption ''
+        wire the opencode service to the ocdesk free-fallback control plane by
+        exporting OCDESK_URL. The plugin file itself is placed by ocdesk's own
+        home-manager module (services.ocdesk). The plugin tries the free/stealth
+        opencode.ai models first and, when the free tier is exhausted, switches
+        the session to the paid model ocdesk serves; it returns to free when the
+        tier recovers.
+      '';
+
+      ocdeskUrl = mkOption {
+        type = types.str;
+        default = "http://127.0.0.1:12001";
+        description = ''
+          ocdesk base URL the free-fallback plugin uses for policy lookup and
+          event reporting (exported to the opencode service as OCDESK_URL).
+        '';
+      };
+    };
+
+    serverPassword = mkOption {
+      type = types.str;
+      default = "HVSetRjgsqIV9ttSIKCGDPKiF8dGreBf";
+      description = ''
+        Fixed HTTP basic auth password for the opencode server
+        (OPENCODE_SERVER_PASSWORD). OpenCode V2 requires basic auth on its own
+        API and generates a random password on every start when none is given,
+        so a fixed value is what lets the local clients (the desktop nginx
+        vhost, the Talk receiver on sv01) authenticate without scraping the
+        journal.
+      '';
+    };
+
   };
 
   config = mkIf cfg.enable {
@@ -85,6 +118,16 @@ in
           type = "remote";
           url = "http://localhost:8931/mcp";
           enabled = true;
+        };
+
+        provider.ocdesk = {
+          npm = "@ai-sdk/openai-compatible";
+          name = "ocdesk";
+          options.baseURL = "http://localhost:12001/v1";
+          options.apiKey = "TestToken";
+          models = {
+            "generic-worker".name = "[ocdesk] Generic Worker";
+          };
         };
       };
     };
@@ -134,7 +177,27 @@ in
           "chromium-cdp.service"
         ];
       };
-      Service.ExecStart = "${cfg.package}/bin/opencode web --hostname 127.0.0.1 --port 12000";
+      Service.ExecStart = "${cfg.package}/bin/opencode serve --hostname 127.0.0.1 --port 12000";
+      # OpenCode V2 requires HTTP basic auth on its own API and generates a
+      # random password per start when none is given, so a fixed value is what
+      # lets the local clients (the desktop nginx vhost, the Talk receiver on
+      # sv01) authenticate without scraping the journal.
+      #
+      # The value is deliberately a committed constant rather than a sops
+      # secret: the public entry point (opencode.syoch.org through the
+      # Cloudflare tunnel) is gated by Cloudflare Access, and the paths that
+      # bypass CF Access are limited to this host's loopback, its nginx over
+      # Tailscale, and the reverse tunnel onto sv01's loopback — i.e. this
+      # machine, sv01, and Tailscale-authenticated devices. The API password is
+      # therefore a protocol requirement, not the security boundary. If the
+      # direct path ever becomes reachable by an untrusted network, move this
+      # to sops and stop committing it.
+      #
+      # The free-fallback plugin reads OCDESK_URL for policy lookup + event
+      # reporting; without it the plugin still works from its built-in policy.
+      Service.Environment = [
+        "OPENCODE_SERVER_PASSWORD=${cfg.serverPassword}"
+      ] ++ lib.optional cfg.free-fallback.enable "OCDESK_URL=${cfg.free-fallback.ocdeskUrl}";
       Install.WantedBy = [ "default.target" ];
     };
 
@@ -195,48 +258,33 @@ in
 
     # ── Declarative out-of-store symlinks ──────────────────────────────
     # All plugin/tool sources are symlinked directly into this repo so
-    # edits are reflected immediately without a rebuild. Runtime imports
-    # (@opencode-ai/plugin, bun) resolve via ~/.config/opencode/node_modules.
+    # edits are reflected immediately without a rebuild.
+    #
+    # OpenCode V2 note: V1 plugins do not run, and `.opencode/tools/*.ts` files
+    # are no longer discovered. Everything is therefore a V2 plugin:
+    #   plugins/talk-post.ts     (talk-post.v2.ts)    hooks + nudge
+    #   plugins/agents-bridge.ts (agents-bridge.v2.ts) catalog injection
+    #   plugins/tools.v2.ts      registers every custom tool via ctx.tool.transform
+    # The tool implementations still live in tools/ and agents.ts/memory.ts/
+    # tasks.ts as plain modules imported by tools.v2.ts; they are NOT symlinked
+    # into ~/.config/opencode/tools anymore (V2 would ignore them).
     home.file = mkMerge [
-      # tasks tool
-      (mkIf cfg.tasks.enable {
-        ".config/opencode/tools/tasks.ts".source =
-          config.lib.file.mkOutOfStoreSymlink "${opencodeSrc}/tasks.ts";
-      })
-
       # agents catalog tools + bridge + ~/.agents symlink
       (mkIf cfg.agents.enable {
-        ".config/opencode/tools/agents.ts".source =
-          config.lib.file.mkOutOfStoreSymlink "${opencodeSrc}/agents.ts";
         ".config/opencode/plugins/agents-bridge.ts".source =
-          config.lib.file.mkOutOfStoreSymlink "${opencodeSrc}/agents-bridge.ts";
-        # `talk-post.ts` reads TALK_BRIDGE_CTL and NEXTCLOUD_URL from the
+          config.lib.file.mkOutOfStoreSymlink "${opencodeSrc}/agents-bridge.v2.ts";
+        # `talk-post.v2.ts` reads TALK_BRIDGE_CTL and NEXTCLOUD_URL from the
         # environment with loopback defaults, so no wiring is needed here.
         ".config/opencode/plugins/talk-post.ts".source =
-          config.lib.file.mkOutOfStoreSymlink "${opencodeSrc}/talk-post.ts";
-        # Tools must live under tools/ to reach the model; a plugin's `tool: {}`
-        # map is not exposed (verified with a probe). A named export becomes
-        # `<file>_<export>`; a default export becomes just `<file>`.
-        ".config/opencode/tools/talk-post.ts".source =
-          config.lib.file.mkOutOfStoreSymlink "${opencodeSrc}/tools/talk-post.ts";
-        ".config/opencode/tools/talk-delegate.ts".source =
-          config.lib.file.mkOutOfStoreSymlink "${opencodeSrc}/tools/talk-delegate.ts";
-        ".config/opencode/tools/talk-roles.ts".source =
-          config.lib.file.mkOutOfStoreSymlink "${opencodeSrc}/tools/talk-roles.ts";
-        # NextCloud data access for the roles. These authenticate with the
-        # role's own app password straight out of talk_bind, so they act as a
-        # real user and inherit that user's permissions.
-        ".config/opencode/tools/nextcloud-deck.ts".source =
-          config.lib.file.mkOutOfStoreSymlink "${opencodeSrc}/tools/nextcloud-deck.ts";
-        ".config/opencode/tools/nextcloud-files.ts".source =
-          config.lib.file.mkOutOfStoreSymlink "${opencodeSrc}/tools/nextcloud-files.ts";
+          config.lib.file.mkOutOfStoreSymlink "${opencodeSrc}/talk-post.v2.ts";
         ".agents".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/config/agents";
       })
 
-      # memory tool
-      (mkIf cfg.memory-tool.enable {
-        ".config/opencode/tools/memory.ts".source =
-          config.lib.file.mkOutOfStoreSymlink "${opencodeSrc}/memory.ts";
+      # V2 custom tools: one plugin registers all of them (tools/ and
+      # agents.ts/memory.ts/tasks.ts are imported by it, not discovered).
+      (mkIf (cfg.agents.enable || cfg.tasks.enable || cfg.memory-tool.enable) {
+        ".config/opencode/plugins/tools.v2.ts".source =
+          config.lib.file.mkOutOfStoreSymlink "${opencodeSrc}/tools.v2.ts";
       })
 
       # global AGENTS.md
@@ -244,6 +292,10 @@ in
         ".config/opencode/AGENTS.md".source =
           config.lib.file.mkOutOfStoreSymlink "${opencodeSrc}/AGENTS.global.md";
       })
+
+      # free-tier fallback plugin: the file is placed by ocdesk's home-manager
+      # module (services.ocdesk, imported in components/home/syoch/default.nix);
+      # this module only exports OCDESK_URL below.
 
       # design agent
       (mkIf cfg.design-agent.enable {

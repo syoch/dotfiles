@@ -32,6 +32,10 @@
 
   inputs.syoch-infra.url = "github:syoch/infrastructure";
 
+  # ocdesk: opencode model control plane (catalog + per-project policy) and the
+  # free-fallback opencode plugin, consumed as a flake (packages + HM module).
+  inputs.ocdesk.url = "github:syoch/ocdesk";
+
   inputs.vscode-server.url = "github:nix-community/nixos-vscode-server";
 
   outputs =
@@ -57,9 +61,25 @@
             unstable = import nixpkgs-unstable {
               inherit (final) system;
             };
+
+            # opencode 2.x side-by-side package (isolated from nixpkgs `opencode` 1.x).
+            # Tests run inside a dockerTools image; nothing on the host is switched.
+            opencode2 = final.callPackage ./packages/opencode2.nix { };
+
+            # ocdesk's free-fallback plugin for OpenCode V2. The ocdesk HM module
+            # still bundles the V1 plugin.ts; V2 plugins use a different API, so
+            # bundle plugin.v2.ts here (with @opencode/plugin left external — V2
+            # provides that module at runtime) and point services.ocdesk at it.
+            free-fallback-v2 = final.runCommand "free-fallback-v2.ts" {
+              nativeBuildInputs = [ final.bun ];
+            } ''
+              bun build ${inputs.ocdesk}/integrations/opencode-free-fallback/plugin.v2.ts \
+                --target=bun --external @opencode/plugin --outfile=$out
+            '';
           })
         ];
       };
+      opencode2 = pkgs.opencode2;
       homeManagerModules = [
         ./modules-hm
         ags.homeManagerModules.default
@@ -80,6 +100,7 @@
           ]
           ++ extraModules;
         };
+
     in
     {
       nixosConfigurations.sv01 = nixosSystem "sv01" [
@@ -117,6 +138,40 @@
         ];
         home-manager-path = home-manager-2511.outPath;
       };
+      packages.x86_64-linux.opencode2 = opencode2;
+      packages.x86_64-linux.opencode2-docker = pkgs.dockerTools.buildLayeredImage {
+        name = "opencode2";
+        tag = opencode2.version;
+        contents = pkgs.buildEnv {
+          name = "opencode2-root";
+          paths = [
+            opencode2
+            pkgs.glibc
+            pkgs.coreutils
+            pkgs.bash
+          ];
+        };
+        # bun compiled executables embed an ELF interpreter path
+        # (/lib64/ld-linux-x86-64.so.2) and must not be patchelfed (their
+        # self-check would break), so expose the store loader at the same path.
+        extraCommands = ''
+          mkdir -p lib64
+          ln -s ${pkgs.glibc}/lib64/ld-linux-x86-64.so.2 lib64/ld-linux-x86-64.so.2
+        '';
+        config = {
+          Env = [
+            "HOME=/tmp"
+            "XDG_DATA_HOME=/tmp/xdg-data"
+            "XDG_CONFIG_HOME=/tmp/xdg-config"
+          ];
+          Cmd = [
+            "/bin/opencode"
+            "--version"
+          ];
+          WorkingDir = "/tmp";
+        };
+      };
+
       packages.x86_64-linux.iso = nixos-generators.nixosGenerate {
         system = "x86_64-linux";
         format = "iso";

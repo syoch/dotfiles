@@ -14,6 +14,7 @@ auto-generated from tool-call patterns.
 | `design-agent` | Consult-only primary agent for design discussions |
 | `memory-tool` | Long-term memory tools at project/global scope |
 | `global-agents` | Global behavioral rules file (`AGENTS.md`) |
+| `free-fallback` | Export `OCDESK_URL` to the opencode service so the ocdesk free-fallback plugin can reach the control plane |
 
 ## What's enabled
 
@@ -35,7 +36,7 @@ agent itself per the global AGENTS.md §4 flow.
 ## Agents-bridge plugin
 
 On session start, `experimental.chat.system.transform` dynamically scans the
-SKILL.md trees and reads each file's frontmatter (`name`/`description`/`args`):
+SKILL.md trees and reads each file's frontmatter (`name`/`description`):
 
 - **User scope** `~/.agents/skills/<category>/<name>/SKILL.md`
 - **Project scope** `<cwd>/.agents/skills/<name>/SKILL.md`
@@ -44,7 +45,7 @@ It also indexes **long-term memory topics** (`<cwd>/.agents/memory/**`,
 `~/.agents/memory/**`) and injects them so agents autonomously
 consult `memory_get`/`memory_save` without being told to.
 
-It renders a compact list (`category/name (args): desc`) plus the memory
+It renders a compact list (`category/name: desc`) plus the memory
 topic index, so the agent knows which reusable assets and stored context
 exist and where to read the full details. No MANIFEST.md is maintained — the
 directory tree + frontmatter is the single source of truth.
@@ -59,7 +60,7 @@ directory tree + frontmatter is the single source of truth.
 - `agents_list` — list entries (optionally filtered by category)
 - `agents_add` — create a skill (`SKILL.md` with generated frontmatter);
   rejects unknown categories; `force=true` overwrites
-- `agents_update` — replace description/args/body
+- `agents_update` — replace description/body
 - `agents_rename` — rename/move a skill to another category (incl. `project`)
 - `agents_remove` — delete a skill (requires `force=true`)
 - `agents_show` — read a skill's full content
@@ -112,13 +113,55 @@ catalog (reusable procedures) — memory holds **context/knowledge** notes.
 `modules-hm/apps/opencode/AGENTS.global.md`. Key sections:
 
 - Command/data processing principles (native-first, lossless collection,
-  no inline scripts)
-- Workspace protection (intermediate files under `/tmp`)
+  no inline scripts, search-first on problems)
+- Workspace protection (intermediate files under `/tmp/opencode/<project>`;
+  search roots limited to project root + that dir)
 - `.agents` catalog layout (SKILL.md tree + frontmatter as the source of truth)
 - Knowledge-driven skillification: when knowledge is gained (non-obvious
   procedure, pitfalls, recovery steps, repetition), skillify it immediately
   into `<scope>/.agents/skills/<category>/<name>/SKILL.md` via the `agents_*` tools,
   then verify it is reproducible.
+
+## Free-tier fallback plugin
+
+`free-fallback.ts` is built by the **ocdesk flake**
+(`inputs.ocdesk.packages.<system>.free-fallback`, a single bundled file) and
+placed at `~/.config/opencode/plugins/free-fallback.ts` by ocdesk's own
+home-manager module (`services.ocdesk`, imported in
+`components/home/syoch/default.nix`). It tries the free/stealth opencode.ai
+models first and, when the free tier is exhausted, switches the session to the
+paid model ocdesk serves; it returns to free when the tier recovers.
+
+- **Why a plugin**: opencode.ai's `*-free` models reject every non-opencode
+  client (curl / bun / `@opencode/sdk` / the ocdesk proxy) with `403
+  FreeTierError`; only the opencode app passes the gate, so the switch must run
+  in-process.
+- **Sticky switch**: the plugin switches the *session model* via
+  `POST {serverUrl}/api/session/{id}/model` (opencode 1.19.0). If that endpoint
+  is unreachable (e.g. `opencode run`'s in-process server) it falls back to
+  abort + replay on the paid model.
+- **Behaviour**: on `session.created` / the first turn it routes the session
+  free-first (or straight to the project target model when free is disabled);
+  on a free-tier failure (`session.error` / `session.status` retry) it switches
+  to paid; after a backoff the next user turn switches back to free.
+- **ocdesk contract**: policy `GET {ocdeskUrl}/api/resolve?session_id=…`, model
+  catalog `POST {ocdeskUrl}/api/catalog/sync`, events
+  `POST {ocdeskUrl}/api/free-fallback/events` — all best-effort, with a
+  built-in default policy when ocdesk is unreachable.
+- **ocdesk server + plugin placement**: `services.ocdesk` (ocdesk's HM module)
+  runs the control plane and places the plugin file. dotfiles' opencode module
+  only exports `OCDESK_URL` (default `http://127.0.0.1:12001`,
+  `hm-module.opencode.free-fallback.ocdeskUrl`) to the opencode service;
+  `OCDESK_TOKEN`, `OCDESK_FREE_FALLBACK` (inline policy JSON) and
+  `OCDESK_FREE_FALLBACK_BACKOFF_MS` / `_BACKOFF_MAX_MS` are also read from the
+  environment. On opencode 1.x, plugin options passed in the config tuple are
+  **not** delivered to a local plugin file, so configure via env or the ocdesk
+  policy endpoint.
+- **Gotcha**: the V1 plugin loader treats every named export as a plugin; the
+  ocdesk bundle inlines its helpers and exports only `FreeTierFallback`.
+- The paid leg needs the `ocdesk` provider (`provider.ocdesk`, `baseURL` with
+  `/v1`). The offline test harness (`test/`) stays in ocdesk because it depends
+  on ocdesk's server source.
 
 ## Playwright MCP + chromium-cdp service
 
@@ -182,6 +225,7 @@ hm-module.opencode.agents.enable = false;
 - `modules-hm/apps/opencode.nix` - the module
 - `modules-hm/apps/opencode/tasks.ts` - tmux-backed task tool
 - `modules-hm/apps/opencode/agents-bridge.ts` - the catalog bridge plugin
+- `free-fallback.ts` (at `~/.config/opencode/plugins/`) - provided by the ocdesk flake's home-manager module, not a file in this repo
 - `modules-hm/apps/opencode/AGENTS.global.md` - global behavioral rules
 - `config/agents/**` - user-scope catalog (~/.agents)
 - `components/home/syoch/default.nix` - enables the harness

@@ -32,7 +32,7 @@
   └── skills/
       └── <カテゴリ>/
           └── <スキル名>/
-              └── SKILL.md      # frontmatter: name / description / args（任意）
+              └── SKILL.md      # frontmatter: name / description
   ```
   プロジェクトスコープは `category="project"` として平坦ルート（`.agents/skills/<name>/SKILL.md`）。
 - **操作は `agents_*` ツールを使う**（`agents_categories` / `agents_list` / `agents_add` / `agents_update` / `agents_rename` / `agents_remove` / `agents_show`）。Write/Shell を直接使うより安全で、MANIFEST 編集の手間がない。未知カテゴリは拒否される（`agents_categories` で確認すること）。
@@ -70,7 +70,7 @@
    - ユーザースコープ（`~/.agents/skills/<カテゴリ>/`）: 汎用（技術非依存/複数プロジェクト横断）や技術カテゴリ（nix, git, rust, node, python, apk, web, opencode 等）に属するもの
    - プロジェクトスコープ（`./.agents/skills/`）: 特定プロジェクトに強く依存するもの（カテゴリ `"project"`）
 3. **カテゴリを決め、`agents_categories` で存在を確認**する。無ければ新設せず、最終報告で新カテゴリ候補として提案する（作成はユーザーが望んだ時のみ）。
-4. **`agents_add` で SKILL.md を作成**する（`category`, `name`, `description`, `body`, `args?`）。frontmatter の `name` はディレクトリ名と一致させるようツールが強制する。
+4. **`agents_add` で SKILL.md を作成**する（`category`, `name`, `description`, `body`）。frontmatter の `name` はディレクトリ名と一致させるようツールが強制する。
 5. **検証する**: `agents_show` で内容を確認し、手順が再実行可能であることを確認、不備があれば `agents_update` で修正する。
 
 ### SKILL.md の品質基準
@@ -82,7 +82,7 @@
 ## マルチエージェントオーケストレーション
 
 オーケストレーション plugin/cli は廃止。必要な並行検討は **Talk venue** の role agent を
-`talk-delegate` / @mention で並行起動することで代替する。直接作業で十分な場合は直接作業。
+`talk_delegate` / @mention で並行起動することで代替する。直接作業で十分な場合は直接作業。
 
 ## タスク完了時の自己評価とトリアージ
 

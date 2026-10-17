@@ -28,9 +28,19 @@ CLOUD = "https://nextcloud.syoch.org"
 POLL_TIMEOUT = 20
 HTTP_TIMEOUT = POLL_TIMEOUT + 25
 
-# Prefix for prompts injected on a Talk message's behalf. plugins/talk-post.ts
+# OpenCode V2 requires HTTP basic auth on its own API (it generates a random
+# password per start when none is given, so the opencode unit pins one via
+# OPENCODE_SERVER_PASSWORD — see modules-hm/apps/opencode.nix). The default here
+# is the same committed constant, so a standalone `talk-poll.py --once` works
+# without extra setup; override with the env var if the unit changes.
+OC_USER = "opencode"
+OC_PASSWORD = os.environ.get(
+    "OPENCODE_SERVER_PASSWORD", "HVSetRjgsqIV9ttSIKCGDPKiF8dGreBf"
+)
+
+# Prefix for prompts injected on a Talk message's behalf. plugins/talk-post.v2.ts
 # matches on it to decide whether a turn answers into Talk. Keep in sync with
-# TALK_MSG_MARKER in plugins/talk-post.ts.
+# TALK_MSG_MARKER there.
 TALK_MSG_MARKER = "[talk-msg]"
 
 ctx = ssl.create_default_context()
@@ -38,6 +48,13 @@ ctx = ssl.create_default_context()
 
 def log(msg):
     print(f"[talk-poll] {msg}", flush=True)
+
+
+def oc_headers(extra=None):
+    headers = {"Authorization": "Basic " + b64(f"{OC_USER}:{OC_PASSWORD}")}
+    if extra:
+        headers.update(extra)
+    return headers
 
 
 def bindings(db):
@@ -103,10 +120,13 @@ def fetch_new(token, user, secret, cursor):
 
 
 def session_directory(session_id):
-    with urllib.request.urlopen(
-        f"{OC}/session/{session_id}", timeout=15
-    ) as r:
-        return json.loads(r.read().decode())["directory"]
+    """V2: GET /api/session/{id} -> data.location.directory.
+
+    V1 read `directory` off GET /session/{id}; V2 nests it under `location`.
+    """
+    req = urllib.request.Request(f"{OC}/api/session/{session_id}", headers=oc_headers())
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return json.loads(r.read().decode())["data"]["location"]["directory"]
 
 
 def render(msg):
@@ -126,16 +146,20 @@ def render(msg):
 
 
 def deliver(session_id, directory, author, text):
-    body = {
-        "delivery": "queue",
-        "parts": [
-            {"type": "text", "text": f"{TALK_MSG_MARKER} {text}"},
-        ],
-    }
-    url = f"{OC}/session/{session_id}/prompt_async?directory={directory}"
+    """V2: POST /api/session/{id}/prompt with {"text","delivery"} + basic auth.
+
+    V1 posted {"parts":[{"type":"text",...}]} to
+    /session/{id}/prompt_async?directory=... . V2 resolves the location from the
+    session itself, so `directory` is no longer part of the request (kept in the
+    signature because the callers already have it).
+    """
+    body = {"text": f"{TALK_MSG_MARKER} {text}", "delivery": "queue"}
+    url = f"{OC}/api/session/{session_id}/prompt"
     req = urllib.request.Request(
-        url, data=json.dumps(body).encode(), method="POST",
-        headers={"Content-Type": "application/json"},
+        url,
+        data=json.dumps(body).encode(),
+        method="POST",
+        headers=oc_headers({"Content-Type": "application/json"}),
     )
     with urllib.request.urlopen(req, timeout=30) as r:
         r.read()

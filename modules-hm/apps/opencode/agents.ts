@@ -93,8 +93,8 @@ async function listUserCategories(): Promise<string[]> {
   }
 }
 
-function hasProjectScope(): boolean {
-  return existsSync(PROJECT_SCOPE)
+function hasProjectScope(ctx: { directory?: string; worktree?: string }): boolean {
+  return existsSync(projectScope(ctx))
 }
 
 async function scanSkills(base: string): Promise<Array<{ name: string; description: string; args: string }>> {
@@ -131,9 +131,9 @@ export const categories = tool({
   description:
     "List the available .agents catalog categories. 'project' = project-scope catalog (<cwd>/.agents, flat); other values are user-scope categories under ~/.agents. Category 'project' is always the flat project root.",
   args: {},
-  async execute() {
+  async execute(_args, ctx) {
     const userCats = await listUserCategories()
-    const project = hasProjectScope() ? ["project"] : []
+    const project = hasProjectScope(ctx) ? ["project"] : []
     return JSON.stringify({ scopes: { user: userCats, project: project ? ["project"] : [] }, categories: [...project, ...userCats] })
   },
 })
@@ -161,8 +161,8 @@ export const list = tool({
           rows.push({ category: c, name: e.name, description: e.description, args: e.args })
         }
       }
-      if (hasProjectScope()) {
-        for (const e of await scanSkills(PROJECT_SCOPE)) {
+      if (hasProjectScope(ctx)) {
+        for (const e of await scanSkills(projectScope(ctx))) {
           rows.push({ category: "project", name: e.name, description: e.description, args: e.args })
         }
       }
