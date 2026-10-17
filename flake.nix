@@ -70,6 +70,11 @@
             # dependency tree pinned by a committed package-lock.json).
             openchamber = final.callPackage ./packages/openchamber.nix { };
 
+            # `verify` — repository check runner. Checks live in the repository
+            # (`.agents/checks/<name>/run`); results go to
+            # $XDG_DATA_HOME/opencode/verify. See packages/verify.nix.
+            verify = final.callPackage ./packages/verify.nix { };
+
             # ocdesk's free-fallback plugin for OpenCode V2. The ocdesk HM module
             # still bundles the V1 plugin.ts; V2 plugins use a different API, so
             # bundle plugin.v2.ts here (with @opencode/plugin left external — V2
@@ -145,6 +150,7 @@
       };
       packages.x86_64-linux.opencode2 = opencode2;
       packages.x86_64-linux.openchamber = openchamber;
+      packages.x86_64-linux.verify = pkgs.verify;
       packages.x86_64-linux.opencode2-docker = pkgs.dockerTools.buildLayeredImage {
         name = "opencode2";
         tag = opencode2.version;

@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# The ocdesk catalog is reachable, carries a plausible number of models across
+# providers, and was synced recently.
+set -euo pipefail
+result="${1:-}"
+
+json=$(curl -fsS --max-time 10 http://127.0.0.1:12001/api/catalog) \
+  || { echo "ocdesk not reachable at http://127.0.0.1:12001"; exit 1; }
+
+models=$(jq '.models | length' <<<"$json")
+providers=$(jq '[.models[].provider_id] | unique | length' <<<"$json")
+now=$(date +%s%3N)
+age=$(jq --argjson now "$now" '((( $now - .synced_at) / 1000) | floor)' <<<"$json")
+
+echo "models=$models providers=$providers synced=${age}s ago"
+if [ "$models" -le 100 ]; then
+  echo "suspiciously few models: $models"
+  exit 1
+fi
+if [ "$providers" -lt 4 ]; then
+  echo "only $providers providers"
+  exit 1
+fi
+if [ "$age" -ge 86400 ]; then
+  echo "catalog stale: synced ${age}s ago"
+  exit 1
+fi
+
+if [ -n "$result" ]; then
+  jq -n --argjson models "$models" --argjson providers "$providers" --argjson age "$age" \
+    '{message:"ocdesk catalog fresh", evidence:{models:$models, providers:$providers, synced_age_s:$age}}' > "$result"
+fi

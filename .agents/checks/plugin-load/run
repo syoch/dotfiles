@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# The local opencode plugins are loaded and active.
+#
+# Queried per-directory: /api/plugin without ?directory= returns an empty list,
+# so the repository root is passed explicitly.
+set -euo pipefail
+result="${1:-}"
+root="${CHECK_ROOT:-$PWD}"
+
+pw=$(systemctl --user show opencode.service -p Environment --value 2>/dev/null \
+  | tr ' ' '\n' | sed -n 's/^OPENCODE_SERVER_PASSWORD=//p' | head -1)
+if [ -z "$pw" ]; then
+  echo "opencode.service has no OPENCODE_SERVER_PASSWORD (service running?)"
+  exit 77
+fi
+
+json=$(curl -fsS --max-time 10 -u "opencode:$pw" \
+  "http://127.0.0.1:12000/api/plugin?directory=$root") \
+  || { echo "opencode API not reachable at http://127.0.0.1:12000"; exit 1; }
+
+jq -r '.data[] | select(.source.type=="local") | "\(.state.status)\t\(.id)"' <<<"$json"
+have=$(jq -r '[.data[] | select(.source.type=="local") | .id] | sort | join(" ")' <<<"$json")
+inactive=$(jq -r '[.data[] | select(.state.status != "active") | .id] | length' <<<"$json")
+
+missing=""
+for want in agents-bridge dotfiles-tools ocdesk.model-policy roles; do
+  case " $have " in *" $want "*) ;; *) missing="$missing $want" ;; esac
+done
+if [ -n "$missing" ]; then
+  echo "local plugins missing:$missing"
+  exit 1
+fi
+if [ "$inactive" != "0" ]; then
+  echo "$inactive plugin(s) are not active"
+  exit 1
+fi
+
+if [ -n "$result" ]; then
+  jq -n --arg plugins "$have" \
+    '{message:"4 local plugins active", evidence:{local:4, plugins:$plugins}}' > "$result"
+fi
+echo "local plugins: $have"

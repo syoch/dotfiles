@@ -197,7 +197,7 @@
   };
   servers.hosts.opencode = {
     ssl = "dns-01";
-    upstream = "http://localhost:12000";
+    upstream = "http://localhost:12002";
   };
   servers.hosts."z-procon-main" = {
     ssl = "dns-01";

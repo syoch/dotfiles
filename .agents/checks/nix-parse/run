@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Every .nix file in the repository parses. A fast syntax gate: `--parse` reads
+# the file but does not evaluate it, so no imports or network are involved.
+set -euo pipefail
+result="${1:-}"
+root="${CHECK_ROOT:-$PWD}"
+
+mapfile -t files < <(find "$root" -name '*.nix' -not -path '*/.git/*' -not -path '*/result/*')
+if [ "${#files[@]}" -eq 0 ]; then
+  echo "no .nix files under $root"
+  exit 77
+fi
+
+failed=$(mktemp)
+trap 'rm -f "$failed"' EXIT
+printf '%s\0' "${files[@]}" \
+  | xargs -0 -n1 -P"$(nproc)" bash -c 'nix-instantiate --parse "$1" >/dev/null 2>&1 || echo "$1"' _ \
+  > "$failed"
+
+bad=$(grep -c . "$failed" || true)
+if [ "$bad" != "0" ]; then
+  echo "parse failures:"
+  cat "$failed"
+  exit 1
+fi
+
+echo "parsed ${#files[@]} .nix files"
+if [ -n "$result" ]; then
+  jq -n --argjson files "${#files[@]}" \
+    '{message:"all .nix files parse", evidence:{files:$files}}' > "$result"
+fi
