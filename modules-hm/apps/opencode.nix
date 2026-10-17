@@ -113,6 +113,15 @@ in
       };
     };
 
+    talk-poll = {
+      enable = mkEnableOption ''
+        the NextCloud Talk inbound receiver as an opencode V2 plugin
+        (talk-poll.v2.ts). It long-polls spreed as each bound user, applies the
+        venue routing rules and delivers into the matching session in-process.
+        Replaces the python talk-poll.py service.
+      '';
+    };
+
   };
 
   config = mkIf cfg.enable {
@@ -325,6 +334,13 @@ in
         ".config/opencode/plugins/talk-post.ts".source =
           config.lib.file.mkOutOfStoreSymlink "${opencodeSrc}/talk-post.v2.ts";
         ".agents".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/config/agents";
+      })
+
+      # Talk inbound receiver (replaces the retired python talk-poll.py service;
+      # its systemd unit and the script are gone).
+      (mkIf cfg.talk-poll.enable {
+        ".config/opencode/plugins/talk-poll.ts".source =
+          config.lib.file.mkOutOfStoreSymlink "${opencodeSrc}/talk-poll.v2.ts";
       })
 
       # V2 custom tools: one plugin registers all of them (tools/ and

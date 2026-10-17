@@ -361,3 +361,24 @@ provision と後片付けが対で揃わないと孤立が残るので必須。
 **失敗した run の孤児は消せない**(manifest に無い session/board)。
 board の所有者が LDAP 削除済みだと認証できなくなるので、
 その場合は**一時的に LDAP user を復活させてから削除**する。
+
+## 2026-10-17: receiver を python から V2 plugin へ移行（完了）
+
+- `talk-poll.py`（systemd user unit、`POST 127.0.0.1:8790/ctl/post` を公開）を廃止し、
+  opencode V2 plugin `talk-poll.v2.ts` ＋ 共有ヘルパー `talk-ctl.ts` に移行。
+- 配送はプロセス内 `ctx.session.prompt({ sessionID, text: "[talk-msg] …", delivery: "queue" })`。
+  HTTP API・Basic 認証・directory 解決がすべて不要になった（V2 のパス契約にも依存しない）。
+- カーソルは従来どおり `talk_bind.last_message_id`（`bun:sqlite` で read/write、
+  `node:sqlite` フォールバック）。supervisor が 10 秒ごとに talk_bind を再読込し行の増減に追従。
+- 投稿（user モード）は `talk-ctl.ts` の `sendMessageAsUser()` で OCS 直叩き
+  （`talk_bind` の app password 使用）。:8790 は削除。行が無ければ従来どおり bridge(bot) へ。
+- **実測した設計制約**: グローバル plugin は **location ごとにインスタンス化される**
+  （同一 PID で 2 ディレクトリ→2 回 setup）。`globalThis` で単一ポーラーを選出しないと
+  重複配送になる。cleanup で解放。
+- 検証: モック NextCloud ＋ 一時 talk_bind 行で poll → routing → mention 展開 → 配送 →
+  カーソル更新を確認（副作用ゼロ）。本番では実 venue の自分の投稿を poll し、role ごとに
+  正しい skip 判定（own message / role without mention）を確認。
+- 退役: python unit 削除＋script 削除、superseded な V1 plugin ファイル
+  （`talk-post.ts` / `agents-bridge.ts`）も削除。インストール名は互換のため
+  `plugins/talk-post.ts` / `plugins/agents-bridge.ts` のまま（source は `.v2.ts`）。
+- 教訓: V2 では hook の例外がターン全体を落とすため、plugin 側は必ず try/catch で守る。

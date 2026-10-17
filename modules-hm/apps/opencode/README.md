@@ -217,6 +217,24 @@ Requires/After = opencode.service
 - Verify with `curl -s localhost:12002/api/opencode/compatibility` →
   `{"state":"compatible","version":"2.0.32",…}`.
 
+## NextCloud Talk receiver (talk-poll)
+
+`talk-poll.v2.ts` is the inbound half of the venue bridge, as a V2 plugin: it
+long-polls the spreed chat endpoint as each `talk_bind` user (users get no
+webhook, only bots do), applies the routing rules (a role's message only reaches
+another role when mentioned; the leader and mentioned humans reach everyone) and
+delivers into the matching session in-process with
+`ctx.session.prompt({ delivery: "queue" })`. The cursor stays in `talk_bind`, so
+a restart resumes without replaying history.
+
+- Shared helpers live in `talk-ctl.ts` (`talk_bind` access via `bun:sqlite`,
+  OCS calls). `tools/talk-post.ts` uses the same module to post as the bound
+  user, so the python receiver's `:8790` endpoint is gone.
+- opencode instantiates a *global* plugin once per location, so the poller is
+  elected with a `globalThis` claim — otherwise every location would poll and
+  deliver a duplicate.
+- This replaced the python `talk-poll.py` service (unit + script removed).
+
 ## Playwright MCP + chromium-cdp service
 Browser automation runs against a **single shared headless Chromium**, with
 the MCP server itself also always-on:
@@ -284,7 +302,8 @@ hm-module.opencode.agents.enable = false;
 - `modules-hm/apps/opencode/tools.v2.ts` - V2 plugin: registers every custom tool
 - `modules-hm/apps/opencode/tasks.ts` - tmux-backed task tool (implementation)
 - `modules-hm/apps/opencode/agents.ts`, `memory.ts`, `tools/*.ts` - tool implementations imported by `tools.v2.ts`
-- `modules-hm/apps/opencode/talk-poll.py` - NextCloud Talk user-mode receiver (V2 API)
+- `modules-hm/apps/opencode/talk-poll.v2.ts` - V2 plugin: NextCloud Talk inbound receiver (long-poll + routing + delivery)
+- `modules-hm/apps/opencode/talk-ctl.ts` - shared Talk helpers (`talk_bind` access, OCS calls) used by the receiver and `tools/talk-post.ts`
 - `free-fallback.ts` (at `~/.config/opencode/plugins/`) - the ocdesk V2 plugin, bundled by `flake.nix` and placed by ocdesk's home-manager module, not a file in this repo
 - `modules-hm/apps/opencode/AGENTS.global.md` - global behavioral rules
 - `config/agents/**` - user-scope catalog (~/.agents)
