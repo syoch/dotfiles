@@ -28,7 +28,7 @@
     requires = [ "postgresql.service" ];
     after = [ "postgresql.service" ];
     wantedBy = [ "multi-user.target" ];
-    before = [ "portal.service" "talk-bridge.service" ];
+    before = [ "portal.service" ];
 
     serviceConfig = {
       User = "postgres";

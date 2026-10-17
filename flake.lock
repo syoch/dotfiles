@@ -441,11 +441,11 @@
         "nixpkgs": "nixpkgs_4"
       },
       "locked": {
-        "lastModified": 1792197399,
-        "narHash": "sha256-SATeAxZ8+FqVJd55AyxLm2iX8No67FTjNbgyD/ihYOM=",
+        "lastModified": 1792224723,
+        "narHash": "sha256-8iujxMfH6RJF9kG9rcf+/DYL6vNFC0ZoUc+yDr++FWw=",
         "owner": "syoch",
         "repo": "ocdesk",
-        "rev": "34006b8a6a0191827865a2b33802cbdcef2f0071",
+        "rev": "e6c2f0c284459782dbb4df6b2f00b50df4cbda55",
         "type": "github"
       },
       "original": {

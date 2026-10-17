@@ -113,13 +113,31 @@ in
       };
     };
 
-    talk-poll = {
+    roles = {
       enable = mkEnableOption ''
-        the NextCloud Talk inbound receiver as an opencode V2 plugin
-        (talk-poll.v2.ts). It long-polls spreed as each bound user, applies the
-        venue routing rules and delivers into the matching session in-process.
-        Replaces the python talk-poll.py service.
+        the role registry and role-to-role delivery (roles.v2.ts). Roles are
+        named sessions inside a project, kept in the OpenCode DB (`agent_role`);
+        `role_send` hands work to another role's session in-process, with no
+        Talk venue and no delegation budget.
       '';
+    };
+
+    verify = {
+      enable = mkEnableOption ''
+        the `verify` CLI (packages/verify.nix). Runs the checks a repository
+        declares under `.agents/checks/<name>/run` (exit 0 = pass, 77 = skip),
+        records results in $XDG_DATA_HOME/opencode/verify/verify.db, and keeps
+        per-run logs so `verify log <name>` works without knowing a path.
+      '';
+
+      package = mkOption {
+        type = types.package;
+        default = pkgs.verify;
+        description = ''
+          The verify CLI package. Defaults to the flake's
+          packages.<system>.verify (requires the dotfiles overlay).
+        '';
+      };
     };
 
   };
@@ -151,18 +169,12 @@ in
           url = "http://localhost:8931/mcp";
           enabled = true;
         };
-
-        provider.ocdesk = {
-          npm = "@ai-sdk/openai-compatible";
-          name = "ocdesk";
-          options.baseURL = "http://localhost:12001/v1";
-          options.apiKey = "TestToken";
-          models = {
-            "generic-worker".name = "[ocdesk] Generic Worker";
-          };
-        };
       };
     };
+
+    # `verify` — repository check runner (see hm-module.opencode.verify).
+    # Checks are declared in each repository under .agents/checks/<name>/run.
+    home.packages = mkIf cfg.verify.enable [ cfg.verify.package ];
 
     systemd.user.services.chromium-cdp = {
       Unit.Description = "Chromium CDP Server";
@@ -229,7 +241,8 @@ in
       # reporting; without it the plugin still works from its built-in policy.
       Service.Environment = [
         "OPENCODE_SERVER_PASSWORD=${cfg.serverPassword}"
-      ] ++ lib.optional cfg.free-fallback.enable "OCDESK_URL=${cfg.free-fallback.ocdeskUrl}";
+      ]
+      ++ lib.optional cfg.free-fallback.enable "OCDESK_URL=${cfg.free-fallback.ocdeskUrl}";
       Install.WantedBy = [ "default.target" ];
     };
 
@@ -257,69 +270,14 @@ in
       Install.WantedBy = [ "default.target" ];
     };
 
-    # opencode binds loopback and has no authentication of its own. sv01 runs
-    # the NextCloud Talk bridge, which must reach this server, so we open a
-    # reverse tunnel from the desktop onto sv01's loopback rather than
-    # publishing opencode on the Tailnet (which the phone is also a member of).
-    #
-    # `-R 127.0.0.1:<port>:127.0.0.1:12000` binds the *far* end to loopback,
-    # so nothing off-host on sv01 can use it.
-    systemd.user.services.opencode-sv01-tunnel = {
-      Unit = {
-        Description = "Reverse tunnel exposing opencode to sv01 loopback (Talk bridge)";
-        After = [ "network-online.target" ];
-        Wants = [ "network-online.target" ];
-      };
-      Service = {
-        # `writeShellApplication` returns the package directory, so the
-        # executable is under `bin/`. Pointing ExecStart at the directory made
-        # systemd fail with `203/EXEC: Is a directory`, restarting every 10s
-        # forever (NRestarts reached 582) with the tunnel never coming up.
-        ExecStart = "${
-          pkgs.writeShellApplication {
-            name = "opencode-sv01-tunnel";
-            runtimeInputs = [ pkgs.openssh ];
-            text = ''
-              set -o errexit
-              while true; do
-                ssh -N \
-                  -o BatchMode=yes \
-                  -o ExitOnForwardFailure=yes \
-                  -o ServerAliveInterval=30 \
-                  -o ServerAliveCountMax=3 \
-                  -o StrictHostKeyChecking=accept-new \
-                  -R "127.0.0.1:$SV01_TUNNEL_PORT:127.0.0.1:12000" \
-                  -L "127.0.0.1:$SV01_CTL_PORT:127.0.0.1:8787" \
-                  "$SV01_USER@$SV01_HOST" || true
-                sleep 10
-              done
-            '';
-          }
-        }/bin/opencode-sv01-tunnel";
-        # systemd wants a list of KEY=VALUE, not an attribute set.
-        Environment = [
-          "SV01_USER=syoch"
-          "SV01_HOST=100.96.100.1"
-          "SV01_TUNNEL_PORT=12000"
-          # The talk-post plugin needs the bridge's control API to resolve which
-          # venue its opencode session speaks for. Forwarded over the same
-          # tunnel so the bridge keeps listening on sv01 loopback only.
-          "SV01_CTL_PORT=8788"
-        ];
-        Restart = "always";
-        RestartSec = 10;
-      };
-      Install.WantedBy = [ "default.target" ];
-    };
-
     # ── Declarative out-of-store symlinks ──────────────────────────────
     # All plugin/tool sources are symlinked directly into this repo so
     # edits are reflected immediately without a rebuild.
     #
     # OpenCode V2 note: V1 plugins do not run, and `.opencode/tools/*.ts` files
     # are no longer discovered. Everything is therefore a V2 plugin:
-    #   plugins/talk-post.ts     (talk-post.v2.ts)    hooks + nudge
     #   plugins/agents-bridge.ts (agents-bridge.v2.ts) catalog injection
+    #   plugins/roles.v2.ts      role registry + role-to-role delivery
     #   plugins/tools.v2.ts      registers every custom tool via ctx.tool.transform
     # The tool implementations still live in tools/ and agents.ts/memory.ts/
     # tasks.ts as plain modules imported by tools.v2.ts; they are NOT symlinked
@@ -329,18 +287,13 @@ in
       (mkIf cfg.agents.enable {
         ".config/opencode/plugins/agents-bridge.ts".source =
           config.lib.file.mkOutOfStoreSymlink "${opencodeSrc}/agents-bridge.v2.ts";
-        # `talk-post.v2.ts` reads TALK_BRIDGE_CTL and NEXTCLOUD_URL from the
-        # environment with loopback defaults, so no wiring is needed here.
-        ".config/opencode/plugins/talk-post.ts".source =
-          config.lib.file.mkOutOfStoreSymlink "${opencodeSrc}/talk-post.v2.ts";
         ".agents".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/config/agents";
       })
 
-      # Talk inbound receiver (replaces the retired python talk-poll.py service;
-      # its systemd unit and the script are gone).
-      (mkIf cfg.talk-poll.enable {
-        ".config/opencode/plugins/talk-poll.ts".source =
-          config.lib.file.mkOutOfStoreSymlink "${opencodeSrc}/talk-poll.v2.ts";
+      # Role registry + role-to-role delivery (replaces the Talk venue path).
+      (mkIf cfg.roles.enable {
+        ".config/opencode/plugins/roles.v2.ts".source =
+          config.lib.file.mkOutOfStoreSymlink "${opencodeSrc}/roles.v2.ts";
       })
 
       # V2 custom tools: one plugin registers all of them (tools/ and

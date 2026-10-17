@@ -4,7 +4,7 @@ Provision a whole project venue for the agent stack: LDAP group and role
 users, a NextCloud Talk conversation, per-role app credentials, a Deck board
 and the group-shared /shared folder.
 
-Everything except talk_bind is created here. talk_bind maps a role to an
+Everything except the role registry is created here. agent_role maps a role to an
 opencode session, and sessions do not exist until somebody starts one, so that
 step is a separate `bind` subcommand.
 
@@ -341,39 +341,30 @@ def ensure_board(title: str, lead: str, secret: str, group: str, color: str) -> 
 
 
 # --------------------------------------------------------------------------
-# talk_bind
+# agent_role (role registry)
 # --------------------------------------------------------------------------
 
-def upsert_bind(session_id: str, token: str, uid: str, secret: str, leader: bool) -> None:
+def upsert_role(project: str, role: str, session_id: str, secret: str, leader: bool) -> None:
+    """Register a role: logical project -> role -> session + NextCloud credential.
+
+    The logical project (the LDAP group, e.g. `dotfiles`) is the key, not the
+    opencode project id, so roles spread over several repositories still find
+    each other. Consumed by roles.v2.ts (role_list / role_send) and by the
+    nextcloud_* tools.
+    """
     import sqlite3
     import time
     con = sqlite3.connect(DB, timeout=15)
     now = int(time.time())
     try:
-        row = con.execute(
-            "SELECT talk_token, last_message_id FROM talk_bind WHERE session_id = ?", (session_id,)
-        ).fetchone()
-        cursor = row[1] if row else None
-        if cursor is None:
-            # Start at the current head so the receiver does not replay history.
-            try:
-                _, body = ocs(
-                    f"/ocs/v2.php/apps/spreed/api/v1/chat/{token}?lookIntoFuture=0&limit=1&format=json",
-                    uid, secret, timeout=40)
-                data = json.loads(body)["ocs"]["data"]
-                ids = [m["id"] for m in data]
-                cursor = str(max(ids)) if ids else "0"
-            except Exception:
-                cursor = "0"
         con.execute(
-            "INSERT INTO talk_bind (session_id, talk_token, uid, secret, description,"
-            " is_leader, last_message_id, created_at, updated_at)"
+            "INSERT INTO agent_role (project, role, session_id, nc_uid, nc_secret,"
+            " description, is_leader, created_at, updated_at)"
             " VALUES (?,?,?,?,?,?,?,?,?)"
-            " ON CONFLICT(session_id) DO UPDATE SET talk_token=excluded.talk_token,"
-            " uid=excluded.uid, secret=excluded.secret, is_leader=excluded.is_leader,"
-            " last_message_id=COALESCE(talk_bind.last_message_id, excluded.last_message_id),"
-            " updated_at=excluded.updated_at",
-            (session_id, token, uid, secret, "", 1 if leader else 0, cursor, now, now),
+            " ON CONFLICT(project, role) DO UPDATE SET session_id=excluded.session_id,"
+            " nc_uid=excluded.nc_uid, nc_secret=excluded.nc_secret,"
+            " is_leader=excluded.is_leader, updated_at=excluded.updated_at",
+            (project, role, session_id, role, secret, "", 1 if leader else 0, now, now),
         )
         con.commit()
     finally:
@@ -465,14 +456,14 @@ def step_role(project: str, group: str, suffix: str, directory: str, title: str)
 
     log(f"  [{suffix}] opencode session in {directory}")
     session = create_session(directory, title)
-    # talk_bind is written by the caller, once the conversation token exists.
+    # The role row is written by the caller (upsert_role).
     log(f"    {uid} session={session}")
 
     return {"uid": uid, "secret": app, "session": session, "suffix": suffix}
 
 
 def step_talk_room(group: str, lead: str, lead_secret: str, title: str) -> str:
-    """A Talk conversation owned by the lead, with the project group invited."""
+    """LEGACY (Talk is retired; no longer called by create)."""
     token = create_venue(title, group, lead, [lead], lead_secret)
     log(f"  talk room token={token} (owner {lead})")
     return token
@@ -502,30 +493,23 @@ def cmd_create(a) -> None:
 
     log(f"project {project!r}  group={group}  directory={directory}")
 
-    log("\n1/4 lead role")
+    log("\n1/3 lead role")
     role = step_role(project, group, "lead", directory, title)
     m = {"project": project, "group": group, "token": None, "board_id": None,
          "directory": directory, "title": title, "lead": lead,
          "roles": {lead: {"secret": role["secret"], "session": role["session"]}}}
 
-    log("\n2/4 Talk conversation")
-    m["token"] = step_talk_room(group, lead, role["secret"], title)
-    # The token is known only now, so point the bound session at it.
-    fix_token(m["roles"][lead]["session"], m["token"], lead, role["secret"], True)
+    upsert_role(group, lead, m["roles"][lead]["session"], role["secret"], True)
 
-    log("\n3/4 Deck board")
+    log("\n2/3 Deck board")
     m["board_id"] = step_deck_board(group, lead, role["secret"], title, a.color)
 
-    log("\n4/4 shared folder")
+    log("\n3/3 shared folder")
     step_shared_folder(group, lead, role["secret"])
 
     save_manifest(m)
     log(f"\nmanifest -> {manifest_path(group)}")
-    log(f"venue is live: talk token {m['token']}, board {m['board_id']}, session {role['session']}")
-
-
-def fix_token(session_id: str, token: str, uid: str, secret: str, leader: bool) -> None:
-    upsert_bind(session_id, token, uid, secret, leader)
+    log(f"project is live: board {m['board_id']}, session {role['session']}")
 
 
 def cmd_add_role(a) -> None:
@@ -537,11 +521,9 @@ def cmd_add_role(a) -> None:
     log(f"adding {uid} to {m['project']!r}")
     role = step_role(m["project"], group, a.suffix, m["directory"], m["title"])
     m["roles"][uid] = {"secret": role["secret"], "session": role["session"]}
-    fix_token(role["session"], m["token"], uid, role["secret"], a.suffix == "lead")
-    # Put them in the conversation.
-    occ("talk:room:add", m["token"], f"--user={uid}")
+    upsert_role(group, uid, role["session"], role["secret"], a.suffix == "lead")
     save_manifest(m)
-    log(f"  {uid} added to room {m['token']}")
+    log(f"  {uid} registered")
 
 
 def cmd_bind(a) -> None:
@@ -549,7 +531,7 @@ def cmd_bind(a) -> None:
     m = load_manifest(group)
     if a.role not in m["roles"]:
         fail(f"{a.role} is not in {group}'s manifest")
-    upsert_bind(a.session_id, m["token"], a.role, m["roles"][a.role]["secret"],
+    upsert_role(group, a.role, a.session_id, m["roles"][a.role]["secret"],
                 a.leader or a.role == m["lead"])
     log(f"bound {a.role} -> {a.session_id}")
 
@@ -558,11 +540,10 @@ def cmd_status(a) -> None:
     import sqlite3
     m = load_manifest(a.project.lower())
     log(f"{m['project']}  group={m['group']}  dir={m['directory']}")
-    log(f"  talk token : {m['token']}")
     log(f"  deck board : {m['board_id']}")
     con = sqlite3.connect(DB, timeout=10)
     bound = dict(con.execute(
-        "SELECT uid, session_id FROM talk_bind WHERE talk_token = ?", (m["token"],)).fetchall())
+        "SELECT role, session_id FROM agent_role WHERE project = ?", (m["group"],)).fetchall())
     for uid, info in m["roles"].items():
         mark = "bound  " if uid in bound else "UNBOUND"
         lead = " (lead)" if uid == m["lead"] else ""
@@ -580,21 +561,17 @@ def cmd_teardown(a) -> None:
     for uid, info in m["roles"].items():
         delete_session(info["session"], m["directory"])
 
-    log("removing talk_bind rows")
+    log("removing agent_role rows")
     import sqlite3
     con = sqlite3.connect(DB, timeout=15)
     for uid, info in m["roles"].items():
-        con.execute("DELETE FROM talk_bind WHERE uid = ?", (uid,))
+        con.execute("DELETE FROM agent_role WHERE role = ?", (uid,))
     con.commit()
     con.close()
 
     if m["board_id"]:
         log(f"deleting deck board {m['board_id']}")
         delete_board(lead, m["roles"][lead]["secret"], m["board_id"])
-
-    if m["token"]:
-        log(f"deleting talk room {m['token']}")
-        occ("talk:room:delete", m["token"])
 
     log(f"deleting /shared from {lead}")
     delete_shared_folder(lead, m["roles"][lead]["secret"])

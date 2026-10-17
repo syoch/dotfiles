@@ -1,5 +1,5 @@
 import { tool } from "@opencode-ai/plugin"
-import { DatabaseSync } from "node:sqlite"
+import { openRegistry } from "../role-registry.ts"
 
 // Reads NextCloud Deck boards, stacks and cards as this session's role.
 //
@@ -18,7 +18,8 @@ const DB = process.env.OPENCODE_DB ?? "/home/syoch/.local/share/opencode/opencod
 const CLOUD = process.env.NEXTCLOUD_URL ?? "https://nextcloud.syoch.org"
 const DECK = `${CLOUD}/index.php/apps/deck/api/v1.0`
 
-type Bind = { talk_token: string; uid: string; secret: string }
+/** This session's NextCloud identity, from the role registry. */
+type Bind = { uid: string; secret: string }
 
 type Board = {
   id: number
@@ -45,14 +46,14 @@ type Card = {
   assignedUsers?: { participant?: { uid?: string; displayname?: string } }[]
 }
 
-function binding(sessionID: string): Bind | undefined {
-  const db = new DatabaseSync(DB, { readOnly: true })
+async function binding(sessionID: string): Promise<Bind | undefined> {
+  const reg = await openRegistry()
   try {
-    return db
-      .prepare("SELECT talk_token, uid, secret FROM talk_bind WHERE session_id = ?")
-      .get(sessionID) as Bind | undefined
+    const role = reg.roleForSession(sessionID)
+    if (!role?.nc_uid || !role?.nc_secret) return undefined
+    return { uid: role.nc_uid, secret: role.nc_secret }
   } finally {
-    db.close()
+    reg.close()
   }
 }
 
@@ -187,9 +188,9 @@ export default tool({
       .describe("Include archived cards in listings. Default false."),
   },
   async execute(args, ctx) {
-    const bind = binding(ctx.sessionID)
+    const bind = await binding(ctx.sessionID)
     if (!bind) {
-      return "nextcloud_deck: this session has no talk_bind row, so it has no " +
+      return "nextcloud_deck: this session has no role in the registry, so it has no " +
         "NextCloud identity to read Deck with."
     }
 

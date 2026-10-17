@@ -42,9 +42,9 @@ are registered on a domain (`ctx.session.hook("context", …)` instead of
 `experimental.chat.system.transform`), and `.opencode/tools/*.ts` files are no
 longer discovered.
 
-- **Plugins** (all V2): `talk-post.v2.ts` (venue briefing, nudge),
-  `agents-bridge.v2.ts` (catalog injection + the compaction "Memory Candidates"
-  instruction), and the ocdesk `free-fallback` bundle.
+- **Plugins** (all V2): `agents-bridge.v2.ts` (catalog injection + the
+  compaction "Memory Candidates" instruction), `roles.v2.ts` (role registry +
+  role-to-role delivery), and the ocdesk `free-fallback` bundle.
 - **Tools**: `tools.v2.ts` registers every custom tool through
   `ctx.tool.transform(editor => editor.add({…}))`. A registered tool is
   Code-Mode-only unless it sets `options: { codemode: false }`, which these do
@@ -53,9 +53,8 @@ longer discovered.
   `tools.v2.ts` imports — they are no longer symlinked into
   `~/.config/opencode/tools/`.
 - **Tool names are sanitized**: V2 replaces unsupported characters in a tool
-  name with `_`, so the model sees `talk_post_post` / `talk_delegate` (V1's
-  `talk-post_post` / `talk-delegate`). Plugin code that matches on the executed
-  tool name must use the sanitized spelling.
+  name with `_` (hyphens become underscores). Plugin code that matches on the
+  executed tool name must use the sanitized spelling.
 - **API auth**: V2 requires HTTP basic auth on its own API and generates a
   random password per start when none is given, so the unit pins
   `OPENCODE_SERVER_PASSWORD` (`hm-module.opencode.serverPassword`). The value is
@@ -217,23 +216,28 @@ Requires/After = opencode.service
 - Verify with `curl -s localhost:12002/api/opencode/compatibility` →
   `{"state":"compatible","version":"2.0.32",…}`.
 
-## NextCloud Talk receiver (talk-poll)
+## Roles (role registry + delivery)
 
-`talk-poll.v2.ts` is the inbound half of the venue bridge, as a V2 plugin: it
-long-polls the spreed chat endpoint as each `talk_bind` user (users get no
-webhook, only bots do), applies the routing rules (a role's message only reaches
-another role when mentioned; the leader and mentioned humans reach everyone) and
-delivers into the matching session in-process with
-`ctx.session.prompt({ delivery: "queue" })`. The cursor stays in `talk_bind`, so
-a restart resumes without replaying history.
+Roles replaced the Talk venue. A role is a **named session inside a logical
+project**, kept in the OpenCode DB (`agent_role`: project, role, session_id,
+nc_uid, nc_secret, description, is_leader). The key is the logical project
+(`dotfiles`, `procon`, ...), not the opencode project id, because one logical
+project spans repositories — `dotfiles-lead` lives in dotfiles,
+`dotfiles-ocdesk` in the ocdesk repo and `dotfiles-portal` in infrastructure,
+and they must find each other. `roles.v2.ts` registers two tools:
 
-- Shared helpers live in `talk-ctl.ts` (`talk_bind` access via `bun:sqlite`,
-  OCS calls). `tools/talk-post.ts` uses the same module to post as the bound
-  user, so the python receiver's `:8790` endpoint is gone.
-- opencode instantiates a *global* plugin once per location, so the poller is
-  elected with a `globalThis` claim — otherwise every location would poll and
-  deliver a duplicate.
-- This replaced the python `talk-poll.py` service (unit + script removed).
+- `role_list` — the roles of the caller's logical project (its own role row,
+  else the repository it runs in)
+- `role_send` — hand work to another role's session with an in-process
+  `ctx.session.prompt` (fire-and-forget; no delegation budget, no copy post)
+
+Because every role session lives in this same server there is no endpoint
+discovery, no bridge and no HTTP round trip. The NextCloud side stays: each role
+is an LDAP-backed NextCloud user, `nc_uid`/`nc_secret` is what
+`nextcloud_deck` / `nextcloud_files` authenticate with, and the logical project
+is the NextCloud group the role shares into.
+
+The human UI is OpenChamber (`:12002`), not Talk.
 
 ## Playwright MCP + chromium-cdp service
 Browser automation runs against a **single shared headless Chromium**, with
@@ -297,13 +301,12 @@ hm-module.opencode.agents.enable = false;
 ## Files
 
 - `modules-hm/apps/opencode.nix` - the module
-- `modules-hm/apps/opencode/talk-post.v2.ts` - V2 plugin: venue briefing + nudge
 - `modules-hm/apps/opencode/agents-bridge.v2.ts` - V2 plugin: catalog injection + compaction instruction
 - `modules-hm/apps/opencode/tools.v2.ts` - V2 plugin: registers every custom tool
 - `modules-hm/apps/opencode/tasks.ts` - tmux-backed task tool (implementation)
 - `modules-hm/apps/opencode/agents.ts`, `memory.ts`, `tools/*.ts` - tool implementations imported by `tools.v2.ts`
-- `modules-hm/apps/opencode/talk-poll.v2.ts` - V2 plugin: NextCloud Talk inbound receiver (long-poll + routing + delivery)
-- `modules-hm/apps/opencode/talk-ctl.ts` - shared Talk helpers (`talk_bind` access, OCS calls) used by the receiver and `tools/talk-post.ts`
+- `modules-hm/apps/opencode/roles.v2.ts` - V2 plugin: role registry + `role_list` / `role_send`
+- `modules-hm/apps/opencode/role-registry.ts` - `agent_role` access shared by the plugin and the NextCloud tools
 - `free-fallback.ts` (at `~/.config/opencode/plugins/`) - the ocdesk V2 plugin, bundled by `flake.nix` and placed by ocdesk's home-manager module, not a file in this repo
 - `modules-hm/apps/opencode/AGENTS.global.md` - global behavioral rules
 - `config/agents/**` - user-scope catalog (~/.agents)

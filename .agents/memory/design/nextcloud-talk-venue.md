@@ -907,3 +907,20 @@ HTTP 404（ルーム未参加）→ `occ talk:room:add <token> --user=<uid>` を
 ### 補足
 `project-provision` に「既存セッションを既存 venue の role として bind する」経路が
 無い（manifest 前提）。今回の手順は再利用価値があるので skill 化候補。
+
+## venue から role を削除する手順（2026-10-17 実測、skill-writer を退役させた）
+
+role 追加の逆操作。**順序が重要**（LDAP → NextCloud → room → opencode）。
+
+1. opencode 側: `talk_bind` 行を削除（`DELETE FROM talk_bind WHERE session_id=?` または `uid=?`）。
+   セッション本体は opencode API で削除（`DELETE /api/session/{id}`）。V2 API は `session_v2` しか消さないので、
+   V1 遺物の `session` テーブル行も必要なら直接削除（+ `part` / `message`）。
+   → talk-poll.v2.ts の supervisor が 10 秒以内に行の消失を検知してポーラーを停止する。
+2. Talk ルーム: `occ talk:room:remove <token> <participant>`（participant は**位置引数**。`--user=` は無い）
+3. LDAP: `delete_ldap_user(uid)`（`scripts/project-provision` の関数。`ldapctl delete-user` を sv01 で実行）
+4. NextCloud: `occ ldap:check-user <uid>` が "does not exists on LDAP anymore" を返すので、
+   `occ user:delete <uid>` で残骸を削除（LDAP 削除だけでは NC アカウントは残る）
+5. app password: `auth_token_ids(uid)` → `occ user:auth-tokens:delete <uid> <id>`。
+   ただしアカウント削除で消えるため、実測では対象 0 件だった。
+
+注意: `scripts/project-provision teardown` はプロジェクト全体用（room ごと削除）。単一 role の退役は上記の手順。

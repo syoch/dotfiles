@@ -16,16 +16,14 @@ import { Plugin } from "@opencode/plugin"
 //
 // V1 effective names are preserved (`<file>_<export>` for named exports,
 // `<file>` for a default export), but V2 sanitizes unsupported characters in a
-// tool name to `_`, so hyphens become underscores: `talk-post_post` becomes
-// `talk_post_post`. Keep tools/talk-post.v2.ts (POSTING_TOOLS) and any prompt
-// text in sync with the sanitized names.
+// tool name to `_` (hyphens become underscores).
+//
+// The Talk venue tools (talk_post_post / talk_delegate / talk_roles) were
+// removed with the Talk frontend; roles.v2.ts owns role-to-role delivery now.
 
 import * as agents from "./agents.ts"
 import * as memory from "./memory.ts"
 import * as tasks from "./tasks.ts"
-import { post as talkPost } from "./tools/talk-post.ts"
-import talkDelegate from "./tools/talk-delegate.ts"
-import talkRoles from "./tools/talk-roles.ts"
 import nextcloudDeck from "./tools/nextcloud-deck.ts"
 import nextcloudFiles from "./tools/nextcloud-files.ts"
 
@@ -230,21 +228,6 @@ export default Plugin.define({
       { name: "tasks_list", impl: tasks.list as V1Tool, input: object({}) },
       { name: "tasks_cleanup", impl: tasks.cleanup as V1Tool, input: object({}) },
 
-      // NextCloud Talk venue tools
-      {
-        name: "talk_post_post",
-        impl: talkPost as V1Tool,
-        input: object({ text: str("The message to post to Talk, as-is.") }, ["text"]),
-      },
-      {
-        name: "talk_delegate",
-        impl: talkDelegate as V1Tool,
-        input: object(
-          { role: str("The target role name, e.g. `procon-docs`."), message: str("The instruction for that role.") },
-          ["role", "message"],
-        ),
-      },
-      { name: "talk_roles", impl: talkRoles as V1Tool, input: object({}) },
       {
         name: "nextcloud_deck",
         impl: nextcloudDeck as V1Tool,

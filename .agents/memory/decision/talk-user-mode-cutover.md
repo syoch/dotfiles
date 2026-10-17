@@ -382,3 +382,43 @@ board の所有者が LDAP 削除済みだと認証できなくなるので、
   （`talk-post.ts` / `agents-bridge.ts`）も削除。インストール名は互換のため
   `plugins/talk-post.ts` / `plugins/agents-bridge.ts` のまま（source は `.v2.ts`）。
 - 教訓: V2 では hook の例外がターン全体を落とすため、plugin 側は必ず try/catch で守る。
+
+## 2026-10-17: Talk フロントエンド廃止の決定（OpenChamber を UI に）
+
+ユーザー決定。従来の「Talk venue を OpenCode のフロントエンドにする」構成をやめる。
+
+- **理由**: OpenChamber の UX が想定より良く、Talk で OpenCode を操作する必要がない。
+- **agent 間連携**: role セッションは全て同一 opencode サーバー内なので **エンドポイント管理は不要**。
+  「フルメッシュ」と言っても実体は plugin 内の `ctx.session.prompt()` 呼び出し（HTTP 不要）。
+- **ループ防止は不要**（ユーザー判断）。bridge の委譲予算（429）は「最も自律的な動作を妨げていた」ため撤去する。
+- 人間の UI は OpenChamber（:12002、systemd user service 化済み）。Talk は人間の窓口としては不要になる。
+
+### 帰結（退役対象の候補）
+- plugin: `talk-poll.v2.ts`（inbound ポーリング）、`talk-post.v2.ts`（briefing/nudge）、`talk-ctl.ts`（talk_bind/OCS ヘルパー）
+- tool: `talk-post_post` / `talk-delegate` / `talk-roles`
+- sv01: talk-bridge サービス（+ 8788 の ctl トンネル）、venue の Talk room、role 用 LDAP ユーザ、`talk_bind` 行
+- agent 間配送は「role → session_id を引いて `ctx.session.prompt` で直接配送」に置き換える（予算チェックなし）
+
+### 未確認
+- venue / LDAP role / bridge を完全削除するか、当面残すか（破壊的なのでユーザー確認が必要）
+
+## 2026-10-17: Agent Lookup は「論理プロジェクト名」で束ねる（決定・実装済み）
+
+`agent_role` のキーを opencode の `project_id` から **論理プロジェクト名**（`project`）に変更した。
+
+- 理由: 1 つの論理プロジェクトが複数リポジトリにまたがる（`dotfiles-lead` は dotfiles、
+  `dotfiles-ocdesk` は ocdesk、`dotfiles-portal` は infrastructure）。project_id をキーにすると
+  同じグループの role が互いに見えず、`role_send` が「no role ... in this project」で失敗する。
+- スキーマ: `agent_role(project TEXT, role TEXT, session_id TEXT UNIQUE, nc_uid, nc_secret,
+  description, is_leader, created_at, updated_at)` PK=(project, role)。`project_id` 列は削除。
+- 呼び出し元の論理プロジェクト解決: 自分の role 行（`roleForSession`）→ 無ければ
+  `session_v2.directory` の basename（未登録セッションのフォールバック）。
+- 移行: 既存 16 行は role 名の接頭辞（`<project>-<role>` の最後の `-` 以降を除去）で導出。
+  結果: dotfiles 3 / procon 9 / kumo 1 / iwara-rev 1 / circuitmaker2 1 / esp32-wifi-oss 1。
+- 併せて NextCloud のグループも論理プロジェクト名（`agent_role.project`）に統一
+  （旧: セッションのディレクトリ basename で、dotfiles-ocdesk は "ocdesk" になっていた）。
+- provisioning スクリプト `scripts/project-provision` は `talk_bind` ではなく `agent_role` に
+  `upsert_role(project=group, role, session_id, secret, leader)` で登録するよう更新。
+  Talk room 作成は create フローから外した（関数は legacy として残置）。
+- 実測: `role_list` が `dotfiles` の 3 role を返し、`role_send` で dotfiles-lead →
+  dotfiles-ocdesk へ配送成功（クロスリポジトリ）。

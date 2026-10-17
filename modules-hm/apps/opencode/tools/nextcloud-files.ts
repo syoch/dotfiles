@@ -1,5 +1,5 @@
 import { tool } from "@opencode-ai/plugin"
-import { DatabaseSync } from "node:sqlite"
+import { openRegistry } from "../role-registry.ts"
 
 // Browses this role's files and manages NextCloud share links.
 //
@@ -15,7 +15,8 @@ const CLOUD = process.env.NEXTCLOUD_URL ?? "https://nextcloud.syoch.org"
 /** Group-shared folder every venue publishes into. One per venue, owned by the lead. */
 const SHARED_ROOT = "/shared"
 
-type Bind = { talk_token: string; uid: string; secret: string }
+/** This session's NextCloud identity, from the role registry. */
+type Bind = { uid: string; secret: string }
 
 type Share = {
   id: string
@@ -31,47 +32,37 @@ type Share = {
   share_with_displayname?: string
 }
 
-function binding(sessionID: string): Bind | undefined {
-  const db = new DatabaseSync(DB, { readOnly: true })
+async function binding(sessionID: string): Promise<Bind | undefined> {
+  const reg = await openRegistry()
   try {
-    return db
-      .prepare("SELECT talk_token, uid, secret FROM talk_bind WHERE session_id = ?")
-      .get(sessionID) as Bind | undefined
+    const role = reg.roleForSession(sessionID)
+    if (!role?.nc_uid || !role?.nc_secret) return undefined
+    return { uid: role.nc_uid, secret: role.nc_secret }
   } finally {
-    db.close()
+    reg.close()
   }
 }
 
 /**
- * Project group for this session, from its working directory.
- *
- * Same rule the receiver uses (basename, lowercased), so the share lands on the
- * group the rest of the venue already belongs to: procon, kumo, dotfiles, ...
+ * Project group for this session: the logical project of its role
+ * (`dotfiles`, `procon`, ...), so roles in different repositories share one.
  */
-function projectGroup(sessionID: string): string | undefined {
-  const db = new DatabaseSync(DB, { readOnly: true })
+async function projectGroup(sessionID: string): Promise<string | undefined> {
+  const reg = await openRegistry()
   try {
-    const row = db
-      .prepare("SELECT directory FROM session WHERE id = ?")
-      .get(sessionID) as { directory?: string } | undefined
-    const dir = row?.directory
-    if (!dir) return undefined
-    return dir.replace(/\/+$/, "").split("/").pop()?.toLowerCase()
+    return reg.roleForSession(sessionID)?.project ?? undefined
   } finally {
-    db.close()
+    reg.close()
   }
 }
 
 /** True when this session is the venue lead, i.e. the one allowed to create /shared. */
-function isLeader(sessionID: string): boolean {
-  const db = new DatabaseSync(DB, { readOnly: true })
+async function isLeader(sessionID: string): Promise<boolean> {
+  const reg = await openRegistry()
   try {
-    const row = db
-      .prepare("SELECT is_leader FROM talk_bind WHERE session_id = ?")
-      .get(sessionID) as { is_leader?: number } | undefined
-    return !!row?.is_leader
+    return !!reg.roleForSession(sessionID)?.is_leader
   } finally {
-    db.close()
+    reg.close()
   }
 }
 
@@ -334,9 +325,9 @@ export default tool({
     note: tool.schema.string().optional().describe("Optional note attached to a share."),
   },
   async execute(args, ctx) {
-    const bind = binding(ctx.sessionID)
+    const bind = await binding(ctx.sessionID)
     if (!bind) {
-      return "nextcloud_files: this session has no talk_bind row, so it has no " +
+      return "nextcloud_files: this session has no role in the registry, so it has no " +
         "NextCloud identity to use."
     }
 
@@ -346,7 +337,7 @@ export default tool({
         if (!body.trim()) {
           return "nextcloud_files: publish needs 'content'."
         }
-        const group = projectGroup(ctx.sessionID)
+        const group = await projectGroup(ctx.sessionID)
         const name =
           (args.title ?? "")
             .trim()
@@ -362,7 +353,7 @@ export default tool({
         // structure. A folder share keeps one predictable path for everyone.
         let note = ""
         try {
-          const boot = await ensureSharedFolder(bind, group, isLeader(ctx.sessionID))
+          const boot = await ensureSharedFolder(bind, group, await isLeader(ctx.sessionID))
           if (!boot.ok) return `nextcloud_files: ${boot.reason}`
           if (boot.created) note = `created ${SHARED_ROOT}/ and shared it with "${group}"`
         } catch (e) {
