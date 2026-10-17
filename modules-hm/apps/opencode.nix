@@ -90,6 +90,29 @@ in
       '';
     };
 
+    openchamber = {
+      enable = mkEnableOption ''
+        OpenChamber web UI (packages/openchamber.nix, a buildNpmPackage wrapper
+        around the published @openchamber/web bundle). Runs in external-attach
+        mode against the opencode service instead of starting its own server.
+      '';
+
+      package = mkOption {
+        type = types.package;
+        default = pkgs.openchamber;
+        description = ''
+          The OpenChamber package. Defaults to the flake's
+          packages.<system>.openchamber (requires the dotfiles overlay).
+        '';
+      };
+
+      port = mkOption {
+        type = types.port;
+        default = 12002;
+        description = "Port the OpenChamber web server listens on (loopback).";
+      };
+    };
+
   };
 
   config = mkIf cfg.enable {
@@ -198,6 +221,30 @@ in
       Service.Environment = [
         "OPENCODE_SERVER_PASSWORD=${cfg.serverPassword}"
       ] ++ lib.optional cfg.free-fallback.enable "OCDESK_URL=${cfg.free-fallback.ocdeskUrl}";
+      Install.WantedBy = [ "default.target" ];
+    };
+
+    # OpenChamber: a second web UI for the same opencode server. It runs in
+    # external-attach mode (OPENCODE_SKIP_START) so it never spawns its own
+    # opencode; it proxies the loopback server and needs the same basic auth
+    # password the API now requires.
+    systemd.user.services.openchamber = mkIf cfg.openchamber.enable {
+      Unit = {
+        Description = "OpenChamber web UI for OpenCode";
+        Requires = [ "opencode.service" ];
+        After = [ "opencode.service" ];
+      };
+      Service = {
+        ExecStart = "${cfg.openchamber.package}/bin/openchamber serve --port ${toString cfg.openchamber.port} --host 127.0.0.1";
+        Environment = [
+          "OPENCODE_SKIP_START=true"
+          # Must match the opencode service ExecStart above.
+          "OPENCODE_PORT=12000"
+          "OPENCODE_SERVER_PASSWORD=${cfg.serverPassword}"
+        ];
+        Restart = "on-failure";
+        RestartSec = 5;
+      };
       Install.WantedBy = [ "default.target" ];
     };
 

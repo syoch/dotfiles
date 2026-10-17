@@ -15,6 +15,7 @@ auto-generated from tool-call patterns.
 | `memory-tool` | Long-term memory tools at project/global scope |
 | `global-agents` | Global behavioral rules file (`AGENTS.md`) |
 | `free-fallback` | Export `OCDESK_URL` to the opencode service so the ocdesk free-fallback plugin can reach the control plane |
+| `openchamber` | OpenChamber web UI as a systemd user service (`packages/openchamber.nix`), external-attach against the opencode service on port 12002 |
 
 ## What's enabled
 
@@ -188,8 +189,35 @@ recovers.
   `/v1`). The offline test harness (`test/`) stays in ocdesk because it depends
   on ocdesk's server source.
 
-## Playwright MCP + chromium-cdp service
+## OpenChamber (second web UI)
 
+`packages/openchamber.nix` wraps the published `@openchamber/web` bundle with
+`buildNpmPackage`. The tarball already contains the built server and frontend,
+so the derivation only materializes the dependency tree (`dontNpmBuild`), pinned
+by a committed `package-lock.json` (`packages/openchamber/package-lock.json`)
+and `npmDepsHash`. `--include=optional` pulls `@vscode/ripgrep-linux-x64` (the
+`rg` binary); `autoPatchelfHook` fixes the prebuilt `node-pty` and
+`libonnxruntime.so` (sherpa-onnx, dictation only). It runs under `nodejs_24`
+(node-pty is the PTY backend; bun-pty is unused).
+
+`hm-module.opencode.openchamber` adds a `systemd.user.services.openchamber` unit
+that runs it in **external-attach** mode against the opencode service:
+
+```
+ExecStart = <openchamber>/bin/openchamber serve --port 12002 --host 127.0.0.1
+Environment = OPENCODE_SKIP_START=true OPENCODE_PORT=12000
+              OPENCODE_SERVER_PASSWORD=<serverPassword>
+Requires/After = opencode.service
+```
+
+- It never spawns its own opencode (`OPENCODE_SKIP_START`), so there is one
+  server and one session database.
+- It proxies the loopback API and therefore needs the same basic auth password.
+- Loopback only; the UI password (`OPENCHAMBER_UI_PASSWORD`) is left unset.
+- Verify with `curl -s localhost:12002/api/opencode/compatibility` →
+  `{"state":"compatible","version":"2.0.32",…}`.
+
+## Playwright MCP + chromium-cdp service
 Browser automation runs against a **single shared headless Chromium**, with
 the MCP server itself also always-on:
 
@@ -261,4 +289,5 @@ hm-module.opencode.agents.enable = false;
 - `modules-hm/apps/opencode/AGENTS.global.md` - global behavioral rules
 - `config/agents/**` - user-scope catalog (~/.agents)
 - `packages/opencode2.nix` - the OpenCode 2.x package
+- `packages/openchamber.nix` (+ `packages/openchamber/package-lock.json`) - the OpenChamber package
 - `components/home/syoch/default.nix` - enables the harness

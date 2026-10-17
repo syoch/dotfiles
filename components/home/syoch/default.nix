@@ -76,6 +76,7 @@
   ];
   hm-module.opencode.enable = true;
   hm-module.opencode.package = pkgs.opencode2;
+  hm-module.opencode.openchamber.enable = true;
   hm-module.opencode.tasks.enable = true;
   hm-module.opencode.agents.enable = true;
   hm-module.opencode.design-agent.enable = true;

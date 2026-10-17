@@ -66,6 +66,10 @@
             # Tests run inside a dockerTools image; nothing on the host is switched.
             opencode2 = final.callPackage ./packages/opencode2.nix { };
 
+            # OpenChamber web UI for opencode (published @openchamber/web bundle,
+            # dependency tree pinned by a committed package-lock.json).
+            openchamber = final.callPackage ./packages/openchamber.nix { };
+
             # ocdesk's free-fallback plugin for OpenCode V2. The ocdesk HM module
             # still bundles the V1 plugin.ts; V2 plugins use a different API, so
             # bundle plugin.v2.ts here (with @opencode/plugin left external — V2
@@ -80,6 +84,7 @@
         ];
       };
       opencode2 = pkgs.opencode2;
+      openchamber = pkgs.openchamber;
       homeManagerModules = [
         ./modules-hm
         ags.homeManagerModules.default
@@ -139,6 +144,7 @@
         home-manager-path = home-manager-2511.outPath;
       };
       packages.x86_64-linux.opencode2 = opencode2;
+      packages.x86_64-linux.openchamber = openchamber;
       packages.x86_64-linux.opencode2-docker = pkgs.dockerTools.buildLayeredImage {
         name = "opencode2";
         tag = opencode2.version;
