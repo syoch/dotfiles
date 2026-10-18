@@ -1,34 +1,37 @@
-# bun バイナリの interpreter と FHS ローダ（訂正版 2026-10-18）
+# bun バイナリの interpreter: store の ld.so に patch する（訂正版 2026-10-18）
 
-## 事実（実測）
-- Nix 管理のバイナリは ELF interpreter が**絶対 store パス**（`bash`/`jq`/`curl`/`eza`/`nix` → `/nix/store/…-glibc/lib/ld-linux-x86-64.so.2`）。
-  `file "$(readlink -f "$(command -v eza)")"` で確認できる。
-- **bun コンパイル済み単体バイナリは FHS パス `/lib64/ld-linux-x86-64.so.2` を埋め込む**（`.opencode-wrapped`）。store を指す ld-linux 文字列は無い。
-- NixOS のホストは **`/lib64/ld-linux-x86-64.so.2` → nix-ld** の symlink を用意している（`ls -la /lib64/` で確認）。だからホストでは**そのまま動く**。
+## 原則
+- **Nix 管理のバイナリは ELF interpreter が store のローダを指すのが通例**
+  （`bash`/`jq`/`eza` → `/nix/store/…-glibc/lib/ld-linux-x86-64.so.2`。`file $(readlink -f $(which eza))` で確認できる）。
+- **自分でパッケージするバイナリが FHS パス（`/lib64/ld-linux-x86-64.so.2`）を埋め込んでいる場合は、
+  patchelf で store のローダに直す**（これが本筋）:
+  ```nix
+  patchelf --set-interpreter ${pkgs.glibc}/lib/ld-linux-x86-64.so.2 \
+           --set-rpath ${pkgs.glibc}/lib $out/bin/.<real-binary>
+  ```
+- **nix-ld は「patch できないバイナリをそのまま動かすためのフォールバック」**として位置付ける
+  （自分の derivation で直せるものを nix-ld に頼らせない）。VM/コンテナで nix-ld を有効にする場合も
+  `libraries` まで設定しないと libc が見つからず失敗する。
 
-## patchelf は使えない（変わらず）
-`patchelf --set-interpreter` は bun の self-check を壊し、**無言で generic bun CLI にフォールバック**する。
+## 実測（opencode2 2.0.32 baseline）
+- patchelf 後: `file` が `interpreter /nix/store/…-glibc/lib/ld-linux-x86-64.so.2` を示す。
+- **self-check は壊れない**: `opencode --version` が `opencode v2.0.32`（bun 版ではない）を返す。
+- **自己再 exec も通る**: `opencode run --standalone` が `serve` を子起動して mock provider 相手に 1 ターン完走（`PONG-FROM-MOCK`）。
+- 副次効果: **`/lib64` の shim も nix-ld も不要**になる
+  - ビルドサンドボックス（`/lib64` 無し）の installCheck が wrapper 実行で pass
+  - alpine コンテナ（`-v /nix/store:/nix/store:ro` のみ、`/lib64` bind 無し）で `run --standalone` まで pass
+  - NixOS VM（`programs.nix-ld` 無し）で E2E が pass
+  - dockerTools イメージ（`/lib64` symlink 無し）で `opencode v2.0.32`
+- 以前の「patchelf は bun を壊す（無言で generic bun CLI に落ちる）」という記述は**再現しなかった**
+  （`--set-interpreter` ＋ `--set-rpath` を正しい glibc に対して行う限り問題ない。過去の誤診は別の操作だった可能性が高い）。
 
-## 訂正: ラッパーで store ローダを明示起動してはいけない
-以前この方法（`ld-linux --library-path … --argv0 "$0" .opencode-wrapped`）を推奨したが**誤り**。
-明示起動すると **`/proc/self/exe` がローダを指す**。bun は一部のコマンドで自分自身を再 exec する
-（`opencode run --standalone` は子プロセスとして `serve --stdio` を起動する）ため、
-その再 exec が `serve: error while loading shared libraries: serve: cannot open shared object file` で失敗する。
-
-**正解: バイナリを直接 exec し、FHS ローダを「環境が」用意する。**
-- ホスト（NixOS）: nix-ld が `/lib64/ld-linux-x86-64.so.2` を提供済み → 何もしなくてよい
-- コンテナ（alpine 等）: **store の glibc を bind** する
-  `-v ${glibc}/lib64:/lib64:ro`（Nix が pin したパスなのでシステム状態に依存しない）
-- 検証: `--version` だけでなく **`run --standalone` のような再 exec 経路**まで通すこと（`--version` は再 exec しないので見逃す）
-
-## 実装（dotfiles）
-- `packages/opencode2.nix`: `makeWrapper` で**直接 exec**（元の形）。`installCheck` だけはビルドサンドボックスに `/lib64` が無いため**ローダ明示起動**で `--version` を確認する（再 exec しないので問題ない）。
-- `packages/verify.nix`: `VERIFY_GLIBC=${glibc}` / `VERIFY_OPENCODE=${lib.getExe opencode2}` を焼く。
-- `packages/verify/verify.ts`: サンドボックスに `-v ${VERIFY_GLIBC}/lib64:/lib64:ro` を追加し、`VERIFY_*` をコンテナへ転送。
-- `flake.nix` の docker イメージ: `/lib64` symlink（`extraCommands`）は**必要**（イメージは nix-ld も bind も無いため）。
-- 実測: ホストで `opencode run --standalone --model mock/echo` が mock LLM 相手に成功。コンテナ（alpine ＋ store bind ＋ `/lib64` bind）でも `--version` と自己再 exec が成功。
+## やってはいけない対処
+- **ラッパーで store ローダを明示起動**（`ld-linux --library-path … --argv0 "$0" .<bin> "$@"`）:
+  `/proc/self/exe` がローダになり、bun の自己再 exec が
+  `serve: cannot open shared object file` で失敗する（`run --standalone` が壊れる）。
 
 ## 落とし穴
-- `--version` が通っても自己再 exec は壊れていることがある → 重い経路まで検証する。
-- サンドボックスで `--tmpfs /nix/var/nix` を使うと、**複数の nix プロセスを並列に走らせると空の state dir の初期化が競合**して偽の失敗が出る（`nix-parse` が flaky になった実例）→ 直列化するか state dir を分ける。
+- `--version` が通っても自己再 exec は壊れていることがある → **`run --standalone` のような重い経路まで検証**する。
+- patchelf 後も**ラッパー（makeWrapper）は必要**（ripgrep を PATH に載せる等）。patch するのは実体バイナリの方。
+- 単一ファイルの Nix パス入力は store で `<hash>-<name>` になる → `cp` は宛先名を明示。
 - `docker run <image> --version` は Cmd を上書きして `exec: "--version"` エラー（`docker run <image>` か `--entrypoint`）。

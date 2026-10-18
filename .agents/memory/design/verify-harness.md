@@ -367,3 +367,35 @@ DECK-SHARED-AND-RELAYED
 - hermetic なチェック（サンドボックス）: mock-llm-toolcall / mock-llm-turn / nix-parse / role-registry / venue-reachable
 - ambient な health: plugin-load / roles / nextcloud-auth / ocdesk-catalog
 - 統合/E2E: `nix build .#checks.x86_64-linux.nc-venue`（venue 導出 ＋ 本物のツール ＋ E2E）
+
+## 訂正と簡素化: opencode2 のインタプリタを store の ld.so に patch（2026-10-18, commit `b4cb4dc`）
+
+**「patchelf は bun の self-check を壊すので使えない」という以前の結論は誤りだった**（再現せず）。
+正しくは:
+
+- `patchelf --set-interpreter ${pkgs.glibc}/lib/ld-linux-x86-64.so.2 --set-rpath ${pkgs.glibc}/lib <実体バイナリ>`
+  で **interpreter が store のローダを指す**（Nix の通例どおり）。実測で:
+  - `opencode --version` が `opencode v2.0.32`（bun 版ではない）＝ **self-check は無事**
+  - `opencode run --standalone` が `serve` を子起動して完走 ＝ **自己再 exec も無事**
+- **nix-ld は「patch できないバイナリをそのまま動かすためのフォールバック」**として位置付ける。
+  自分の derivation で直せるものを nix-ld に頼らせない（VM で使うなら `libraries` まで設定が要る）。
+
+### これで消えた回避策（すべて不要になった）
+- `packages/verify` のサンドボックスの **`/lib64` bind**（`VERIFY_GLIBC` ごと削除）
+- `checks/nc-venue.nix` の **`programs.nix-ld`**（＋ libraries）
+- `flake.nix` の dockerTools イメージの **`/lib64` symlink**
+
+### 再検証（全経路 pass）
+| 経路 | 結果 |
+|---|---|
+| `nix build .#opencode2`（installCheck が**ラッパー実行**＝ビルドサンドボックスに `/lib64` 無し） | pass |
+| `verify`（`/lib64` bind 無し）の hermetic 4 本 | pass |
+| サンドボックス内の `opencode`（`mock-llm-toolcall` / `mock-llm-turn`） | pass |
+| venue/E2E VM テスト（`programs.nix-ld` 無し） | pass（`nextcloud_deck` → `role_send` → `DECK-SHARED-AND-RELAYED`） |
+| dockerTools イメージ（`/lib64` symlink 無し） | `opencode v2.0.32` |
+
+### 学び
+- 「環境側で回避する」（nix-ld / `/lib64` bind / ローダ明示起動）より、**成果物側で直す**（interpreter を store に向ける）方が
+  経路ごとの設定が不要になり、保守範囲が縮む。
+- 過去の誤診（無言で generic CLI に落ちる）は、**別の操作**（おそらく rpath/interpreter の不整合）だった可能性が高い。
+  判定は「`--version` のバナー」と「自己再 exec（`run --standalone`）」の 2 点で行う。
