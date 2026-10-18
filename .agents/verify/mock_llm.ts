@@ -39,31 +39,53 @@ Bun.serve({
   port,
   async fetch(req) {
     const url = new URL(req.url)
+    // a probe that does not consume the script (checks wait on this)
+    if (url.pathname === "/health") return Response.json({ ok: true })
     if (!url.pathname.endsWith("/chat/completions")) {
       return Response.json({ error: { message: `no route ${url.pathname}` } }, { status: 404 })
     }
     const raw = await req.text()
-    if (logPath) await Bun.write(logPath, raw + "\n") // append-ish (last body wins; enough to debug)
+    if (logPath) {
+      // append every request so a check can assert what opencode sent back
+      // (e.g. that a scripted tool call actually ran)
+      const prev = (await Bun.file(logPath).exists()) ? await Bun.file(logPath).text() : ""
+      await Bun.write(logPath, prev + raw + "\n")
+    }
     let body: any = {}
     try {
       body = JSON.parse(raw)
     } catch {}
+    // Auxiliary calls (session titles) must not consume the script: reply with a
+    // plain string and leave the scenario untouched.
+    const first = body?.messages?.[0]?.content
+    if (typeof first === "string" && /title generator/i.test(first)) {
+      const reply = { content: "mock title" }
+      return body.stream ? sse(reply) : chat(reply, body.model)
+    }
     const reply = nextReply()
     if (body.stream) return sse(reply)
-    return Response.json({
-      id: "chatcmpl-mock",
-      object: "chat.completion",
-      created: Math.floor(Date.now() / 1000),
-      model: body.model ?? "mock",
-      choices: [
-        {
-          index: 0,
-          message: { role: "assistant", content: reply.content ?? null, ...(reply.tool_calls ? { tool_calls: reply.tool_calls } : {}) },
-          finish_reason: reply.tool_calls ? "tool_calls" : "stop",
-        },
-      ],
-      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
-    })
+    return chat(reply, body.model)
   },
 })
+
+function chat(reply: Record<string, any>, model: unknown): Response {
+  return Response.json({
+    id: "chatcmpl-mock",
+    object: "chat.completion",
+    created: Math.floor(Date.now() / 1000),
+    model: model ?? "mock",
+    choices: [
+      {
+        index: 0,
+        message: {
+          role: "assistant",
+          content: reply.content ?? null,
+          ...(reply.tool_calls ? { tool_calls: reply.tool_calls } : {}),
+        },
+        finish_reason: reply.tool_calls ? "tool_calls" : "stop",
+      },
+    ],
+    usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+  })
+}
 console.log(`mock-llm listening on http://127.0.0.1:${port} (${scenario.length} scripted turns)`)

@@ -1,0 +1,27 @@
+[
+  {
+    "tool_calls": [
+      {
+        "id": "call_1",
+        "type": "function",
+        "function": {
+          "name": "nextcloud_deck",
+          "arguments": "{\"action\":\"mine\"}"
+        }
+      }
+    ]
+  },
+  {
+    "tool_calls": [
+      {
+        "id": "call_2",
+        "type": "function",
+        "function": {
+          "name": "role_send",
+          "arguments": "{\"role\":\"procon-lead\",\"message\":\"deck card shared; please take it\"}"
+        }
+      }
+    ]
+  },
+  { "content": "DECK-SHARED-AND-RELAYED" }
+]

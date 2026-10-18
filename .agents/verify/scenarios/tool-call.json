@@ -1,0 +1,15 @@
+[
+  {
+    "tool_calls": [
+      {
+        "id": "call_1",
+        "type": "function",
+        "function": {
+          "name": "glob",
+          "arguments": "{\"pattern\":\"**/mock_llm.ts\"}"
+        }
+      }
+    ]
+  },
+  { "content": "TOOL-CALL-OK" }
+]

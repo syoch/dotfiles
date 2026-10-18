@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# The mock provider can script a *tool call*, and the tool really runs: the
+# second request (the one carrying the tool result) proves it. This is the
+# machinery the E2E scenario (Deck card + role_send) is built on.
+set -euo pipefail
+result="${1:-}"
+root="${CHECK_ROOT:-$PWD}"
+port=$(( 20000 + RANDOM % 20000 ))
+log="$CHECK_TMP/requests.jsonl"
+
+MOCK_PORT="$port" MOCK_LOG="$log" \
+  MOCK_SCENARIO="$root/.agents/verify/scenarios/tool-call.json" \
+  bun "$root/.agents/verify/mock_llm.ts" > "$CHECK_TMP/mock.log" 2>&1 &
+mockpid=$!
+trap 'kill "$mockpid" 2>/dev/null || true' EXIT
+
+ready=""
+for _ in $(seq 1 40); do
+  if curl -fsS -m 1 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then
+    ready=1; break
+  fi
+  sleep 0.25
+done
+[ -n "$ready" ] || { echo "mock provider did not come up"; cat "$CHECK_TMP/mock.log"; exit 1; }
+
+cfg="$CHECK_TMP/cfg.json"
+jq -n --arg url "http://127.0.0.1:$port" \
+  '{provider:{mock:{npm:"@ai-sdk/openai-compatible",name:"mock",options:{baseURL:$url,apiKey:"MOCK"},models:{echo:{name:"Echo"}}}}}' > "$cfg"
+
+out=$(OPENCODE_CONFIG="$cfg" \
+  XDG_DATA_HOME="$CHECK_TMP/data" XDG_CONFIG_HOME="$CHECK_TMP/cfg" XDG_CACHE_HOME="$CHECK_TMP/cache" \
+  timeout 90 "${VERIFY_OPENCODE:?VERIFY_OPENCODE is not set}" run --standalone --model mock/echo "find the mock" 2>&1) || true
+printf '%s\n' "$out"
+
+printf '%s' "$out" | grep -q "TOOL-CALL-OK" || { echo "the scripted final turn never arrived"; exit 1; }
+# the tool result came back to the model => the tool actually executed
+grep -q "mock_llm.ts" "$log" || { echo "the tool result never reached the provider"; head -c 400 "$log"; exit 1; }
+
+if [ -n "$result" ]; then
+  jq -n '{message:"mock provider drove a real tool call", evidence:{scenario:"tool-call.json", tool:"glob"}}' > "$result"
+fi

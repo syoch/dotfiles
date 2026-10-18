@@ -17,8 +17,7 @@ trap 'kill "$mockpid" 2>/dev/null || true' EXIT
 # wait for the mock to accept requests
 ready=""
 for _ in $(seq 1 40); do
-  if curl -fsS -m 1 -X POST "http://127.0.0.1:$port/chat/completions" \
-      -H 'content-type: application/json' -d '{"model":"mock","messages":[]}' >/dev/null 2>&1; then
+  if curl -fsS -m 1 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then
     ready=1
     break
   fi
