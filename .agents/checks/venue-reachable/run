@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# A venue service is reachable by its service name — and the host is still not
+# reachable from the sandbox (the venue network does not expose the machine).
+set -euo pipefail
+result="${1:-}"
+
+body=$(curl -fsS -m 5 http://stub:8080/catalog) || { echo "venue service unreachable by name"; exit 1; }
+echo "$body"
+n=$(jq '.models | length' <<<"$body")
+[ "$n" -ge 1 ] || { echo "stub returned no models"; exit 1; }
+
+# GET only (never a mutating method in a negative test)
+if curl -m 2 -fsS http://127.0.0.1:12000/ >/dev/null 2>&1; then
+  echo "ISOLATION BROKEN: the host is reachable from the venue network"
+  exit 1
+fi
+echo "ok: venue reachable by name, host still unreachable"
+
+if [ -n "$result" ]; then
+  jq -n --argjson n "$n" \
+    '{message:"venue service reachable by name; host unreachable", evidence:{models:$n}}' > "$result"
+fi

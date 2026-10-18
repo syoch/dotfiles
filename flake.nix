@@ -151,6 +151,14 @@
       packages.x86_64-linux.opencode2 = opencode2;
       packages.x86_64-linux.openchamber = openchamber;
       packages.x86_64-linux.verify = pkgs.verify;
+
+      # Phase 5 of the verify design: the NextCloud/LDAP venue derived from
+      # sv01's service modules (see checks/nc-venue.nix). Built and run with
+      # `nix build .#checks.x86_64-linux.nc-venue` — a VM test, so minutes.
+      checks.x86_64-linux.nc-venue = import ./checks/nc-venue.nix {
+        inherit pkgs inputs;
+        lib = nixpkgs.lib;
+      };
       packages.x86_64-linux.opencode2-docker = pkgs.dockerTools.buildLayeredImage {
         name = "opencode2";
         tag = opencode2.version;
@@ -163,9 +171,11 @@
             pkgs.bash
           ];
         };
-        # bun compiled executables embed an ELF interpreter path
+        # bun compiled executables embed the FHS interpreter path
         # (/lib64/ld-linux-x86-64.so.2) and must not be patchelfed (their
-        # self-check would break), so expose the store loader at the same path.
+        # self-check would break; see packages/opencode2.nix), so expose the
+        # store loader at the same path — the same thing NixOS does with nix-ld
+        # on the host, and what the verify sandbox does with a bind.
         extraCommands = ''
           mkdir -p lib64
           ln -s ${pkgs.glibc}/lib64/ld-linux-x86-64.so.2 lib64/ld-linux-x86-64.so.2

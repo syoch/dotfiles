@@ -13,8 +13,11 @@ fi
 
 failed=$(mktemp)
 trap 'rm -f "$failed"' EXIT
+# Serial on purpose: with the sandbox's empty nix state dir (an tmpfs), running
+# several nix processes at once races on initialising it and spuriously reports
+# parse failures. Reliability beats the ~4s.
 printf '%s\0' "${files[@]}" \
-  | xargs -0 -n1 -P"$(nproc)" bash -c 'nix-instantiate --parse "$1" >/dev/null 2>&1 || echo "$1"' _ \
+  | xargs -0 -n1 -P1 bash -c 'nix-instantiate --parse "$1" >/dev/null 2>&1 || echo "$1"' _ \
   > "$failed"
 
 bad=$(grep -c . "$failed" || true)

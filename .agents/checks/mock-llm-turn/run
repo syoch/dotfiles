@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# opencode completes a turn against a scripted mock provider. This is the
+# foundation for tests that go "through the model": deterministic, offline, and
+# no real model is ever called. Runs entirely inside the sandbox (loopback only).
+set -euo pipefail
+result="${1:-}"
+root="${CHECK_ROOT:-$PWD}"
+port=$(( 20000 + RANDOM % 20000 ))
+
+scenario="$CHECK_TMP/scenario.json"
+printf '[{ "content": "PONG-FROM-MOCK" }]\n' > "$scenario"
+MOCK_PORT="$port" MOCK_SCENARIO="$scenario" bun "$root/.agents/verify/mock_llm.ts" \
+  > "$CHECK_TMP/mock.log" 2>&1 &
+mockpid=$!
+trap 'kill "$mockpid" 2>/dev/null || true' EXIT
+
+# wait for the mock to accept requests
+ready=""
+for _ in $(seq 1 40); do
+  if curl -fsS -m 1 -X POST "http://127.0.0.1:$port/chat/completions" \
+      -H 'content-type: application/json' -d '{"model":"mock","messages":[]}' >/dev/null 2>&1; then
+    ready=1
+    break
+  fi
+  sleep 0.25
+done
+[ -n "$ready" ] || { echo "mock provider did not come up"; cat "$CHECK_TMP/mock.log"; exit 1; }
+
+cfg="$CHECK_TMP/cfg.json"
+jq -n --arg url "http://127.0.0.1:$port" \
+  '{provider:{mock:{npm:"@ai-sdk/openai-compatible",name:"mock",options:{baseURL:$url,apiKey:"MOCK"},models:{echo:{name:"Echo"}}}}}' > "$cfg"
+
+out=$(OPENCODE_CONFIG="$cfg" \
+  XDG_DATA_HOME="$CHECK_TMP/data" XDG_CONFIG_HOME="$CHECK_TMP/cfg" XDG_CACHE_HOME="$CHECK_TMP/cache" \
+  timeout 60 "${VERIFY_OPENCODE:?VERIFY_OPENCODE is not set}" run --standalone --model mock/echo "say pong" 2>&1) || true
+printf '%s\n' "$out"
+
+if ! printf '%s' "$out" | grep -q "PONG-FROM-MOCK"; then
+  echo "the scripted reply never reached the output"
+  exit 1
+fi
+if [ -n "$result" ]; then
+  jq -n '{message:"opencode completed a turn against the mock provider", evidence:{reply:"PONG-FROM-MOCK"}}' > "$result"
+fi

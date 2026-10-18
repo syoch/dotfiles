@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# The role registry is a pure module over the opencode DB, so it is tested as
+# code (bun test) against an ephemeral database: no server, no real DB.
+set -euo pipefail
+result="${1:-}"
+root="${CHECK_ROOT:-$PWD}"
+out=$(cd "$root" && bun test modules-hm/apps/opencode/role-registry.test.ts 2>&1) || {
+  echo "$out"
+  exit 1
+}
+echo "$out"
+summary=$(printf '%s\n' "$out" | grep -E '[0-9]+ pass' | tail -1 | sed 's/^ *//')
+if [ -n "$result" ]; then
+  jq -n --arg summary "$summary" \
+    '{message:"role registry unit tests pass", evidence:{summary:$summary}}' > "$result"
+fi

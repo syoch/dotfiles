@@ -25,13 +25,20 @@ pkgs.stdenvNoCC.mkDerivation {
   # The bun binary is dynamically linked against glibc only and MUST NOT be
   # auto-patched: bun compiled artifacts embed a self-check of their own bytes,
   # and patchelf (interpreter/rpath rewrite) invalidates it — the executable
-  # then silently falls back to the generic bun CLI. On NixOS the ELF
-  # interpreter path (/lib64/ld-linux-x86-64.so.2) is provided by the host; the
-  # docker image (flake.nix) makes the same symlink inside the container.
-
-  # Wrap instead of patching: makeWrapper *renames* the original badbinary and
-  # shells out to it (bytes untouched), so the self-check remains valid, while
-  # ripgrep gets on PATH for the agent's search tools (same as nixpkgs does).
+  # then silently falls back to the generic bun CLI. Its embedded interpreter is
+  # the FHS path /lib64/ld-linux-x86-64.so.2.
+  #
+  # Do NOT "fix" that by invoking the store loader explicitly
+  # (`ld-linux --library-path … .opencode-wrapped`): it makes /proc/self/exe point
+  # at the loader, and bun re-execs itself for some commands (`run --standalone`
+  # spawns `serve`), which then fails with "serve: cannot open shared object
+  # file". Exec the binary directly and let the *environment* provide the FHS
+  # loader: NixOS does it with nix-ld, and a container does it by binding the
+  # store's glibc lib64 at /lib64 (see packages/verify.nix).
+  #
+  # Wrap (do not patch): makeWrapper renames the original binary and shells out
+  # to it, so the bytes stay untouched and the self-check remains valid, while
+  # ripgrep gets on PATH for the agent's search tools.
   nativeBuildInputs = [ pkgs.makeWrapper ];
 
   installPhase = ''

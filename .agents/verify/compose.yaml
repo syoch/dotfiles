@@ -1,0 +1,50 @@
+# Venue: services that several checks share. Started once per run with
+#   verify venue up      (docker compose up -d --wait, on the venue network)
+#   verify venue down    (docker compose down -v --remove-orphans)
+#
+# The verify runner supplies the isolation boilerplate through an --env-file
+# (generated under $XDG_DATA_HOME/opencode/verify/venue/), so no store path is
+# hardcoded here:
+#   VERIFY_BASH        store bash (the entrypoint)
+#   VERIFY_BUN         store bun
+#   VERIFY_STORE_PATH  PATH containing only /nix/store entries
+#   VERIFY_LIB64       store glibc lib64 (the FHS loader unpatched binaries need)
+#   REPO_ROOT          absolute path of this repository
+#   VERIFY_NET         the venue network name
+services:
+  stub:
+    image: alpine@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
+    entrypoint: ["${VERIFY_BASH}", "-c"]
+    command: ["bun /repo/.agents/verify/stub.ts"]
+    environment:
+      PATH: "${VERIFY_STORE_PATH}"
+      HOME: /work
+      TMPDIR: /work
+      PORT: "8080"
+    volumes:
+      - /nix/store:/nix/store:ro
+      - "${REPO_ROOT}:/repo:ro"
+      - "${VERIFY_LIB64}:/lib64:ro"
+      - stub-work:/work
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 500ms
+      timeout: 2s
+      retries: 20
+    networks:
+      - venue
+
+networks:
+  venue:
+    external: true
+    name: "${VERIFY_NET}"
+
+volumes:
+  stub-work:

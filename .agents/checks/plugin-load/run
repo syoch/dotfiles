@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # The local opencode plugins are loaded and active.
 #
-# Queried per-directory: /api/plugin without ?directory= returns an empty list,
-# so the repository root is passed explicitly.
+# Two facts about /api/plugin drive this check:
+#   * ?directory=<root> is required (without it the list is empty), and
+#   * the first request for a directory triggers a *lazy* plugin load, so the
+#     response can come back before the local plugins are active — hence the
+#     retry loop below (a cold directory otherwise looks like "no plugins").
 set -euo pipefail
 result="${1:-}"
 root="${CHECK_ROOT:-$PWD}"
+want="agents-bridge dotfiles-tools ocdesk.model-policy roles"
 
 pw=$(systemctl --user show opencode.service -p Environment --value 2>/dev/null \
   | tr ' ' '\n' | sed -n 's/^OPENCODE_SERVER_PASSWORD=//p' | head -1)
@@ -14,20 +18,29 @@ if [ -z "$pw" ]; then
   exit 77
 fi
 
-json=$(curl -fsS --max-time 10 -u "opencode:$pw" \
-  "http://127.0.0.1:12000/api/plugin?directory=$root") \
-  || { echo "opencode API not reachable at http://127.0.0.1:12000"; exit 1; }
+json=""
+have=""
+missing="$want"
+inactive="0"
+for _attempt in $(seq 1 12); do
+  json=$(curl -fsS --max-time 10 -u "opencode:$pw" \
+    "http://127.0.0.1:12000/api/plugin?directory=$root") \
+    || { echo "opencode API not reachable at http://127.0.0.1:12000"; exit 1; }
+  have=$(jq -r '[.data[] | select(.source.type=="local") | .id] | sort | join(" ")' <<<"$json")
+  inactive=$(jq -r '[.data[] | select(.state.status != "active") | .id] | length' <<<"$json")
+  missing=""
+  for w in $want; do
+    case " $have " in *" $w "*) ;; *) missing="$missing $w" ;; esac
+  done
+  if [ -z "$missing" ] && [ "$inactive" = "0" ]; then
+    break
+  fi
+  sleep 0.5
+done
 
 jq -r '.data[] | select(.source.type=="local") | "\(.state.status)\t\(.id)"' <<<"$json"
-have=$(jq -r '[.data[] | select(.source.type=="local") | .id] | sort | join(" ")' <<<"$json")
-inactive=$(jq -r '[.data[] | select(.state.status != "active") | .id] | length' <<<"$json")
-
-missing=""
-for want in agents-bridge dotfiles-tools ocdesk.model-policy roles; do
-  case " $have " in *" $want "*) ;; *) missing="$missing $want" ;; esac
-done
 if [ -n "$missing" ]; then
-  echo "local plugins missing:$missing"
+  echo "local plugins missing:$missing (after retries)"
   exit 1
 fi
 if [ "$inactive" != "0" ]; then
