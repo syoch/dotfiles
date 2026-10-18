@@ -168,18 +168,6 @@ function sandboxBash(): string {
 }
 
 /**
- * Unpatched (bun) binaries embed the FHS interpreter path
- * /lib64/ld-linux-x86-64.so.2. Provide it from the store (pinned by Nix) so
- * such a binary runs with /proc/self/exe pointing at itself — bun's self-exec
- * depends on that. NixOS does the same on the host with nix-ld.
- */
-function sandboxLib64(): string {
-  const g = process.env.VERIFY_GLIBC;
-  if (!g) die("VERIFY_GLIBC is not set (needed to provide /lib64 in the sandbox)");
-  return `${g}/lib64`;
-}
-
-/**
  * Everything that makes a container a sandbox (design 3.3). Kept in one place so
  * every check gets the same shape: read-only rootfs, only /work writable (the
  * ephemeral workspace), /nix/store and the repo read-only, no network unless
@@ -213,9 +201,6 @@ function sandboxArgs(check: Check, ctx: { root: string; repo: string }, work: st
     `${ctx.root}:/repo:ro`,
     "-v",
     `${work}:/work:rw`,
-    // the FHS loader for unpatched (bun) binaries, from the store
-    "-v",
-    `${sandboxLib64()}:/lib64:ro`,
     "-e",
     "HOME=/work",
     "-e",
@@ -237,7 +222,7 @@ function sandboxArgs(check: Check, ctx: { root: string; repo: string }, work: st
     "CHECK_RESULT=/work/result.json",
     // forward the store-pinned runtime the checks may drive (the sandbox env is
     // built from scratch, so nothing else leaks in)
-    ...Object.entries({ VERIFY_OPENCODE: process.env.VERIFY_OPENCODE, VERIFY_GLIBC: process.env.VERIFY_GLIBC })
+    ...Object.entries({ VERIFY_OPENCODE: process.env.VERIFY_OPENCODE })
       .filter(([, v]) => !!v)
       .flatMap(([k, v]) => ["-e", `${k}=${v}`]),
     "--entrypoint",
@@ -286,12 +271,7 @@ function sandboxGuard(checks: Check[], ctx: { root: string; repo: string }): { o
     if (!(hc.SecurityOpt ?? []).some((s: string) => s.includes("no-new-privileges")))
       problems.push("no-new-privileges missing");
     const binds: string = (hc.Binds ?? []).join(" ");
-    for (const need of [
-      "/nix/store:/nix/store:ro",
-      `${ctx.root}:/repo:ro`,
-      `${work}:/work:rw`,
-      `${sandboxLib64()}:/lib64:ro`,
-    ]) {
+    for (const need of ["/nix/store:/nix/store:ro", `${ctx.root}:/repo:ro`, `${work}:/work:rw`]) {
       if (!binds.includes(need)) problems.push(`bind missing: ${need}`);
     }
     return problems.length ? { ok: false, detail: problems.join("; ") } : { ok: true, detail: "sandbox verified" };

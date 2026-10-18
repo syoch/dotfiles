@@ -3,7 +3,6 @@
   writeShellApplication,
   bash,
   bun,
-  glibc,
   opencode2,
   sqlite,
   jq,
@@ -46,11 +45,6 @@ writeShellApplication {
   ];
 
   text = ''
-    # Unpatched (bun) binaries need the FHS loader path. The sandbox binds
-    # $VERIFY_GLIBC/lib64 at /lib64 so such binaries run with /proc/self/exe
-    # pointing at themselves — which bun's self-exec (e.g. `run --standalone`
-    # spawning `serve`) requires. NixOS provides the same path via nix-ld.
-    export VERIFY_GLIBC=${glibc}
     # The agent runtime checks drive (opencode) — pinned by Nix, not by PATH.
     export VERIFY_OPENCODE=${lib.getExe opencode2}
     exec ${lib.getExe bun} ${./verify/verify.ts} "$@"

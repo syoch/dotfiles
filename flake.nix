@@ -171,15 +171,8 @@
             pkgs.bash
           ];
         };
-        # bun compiled executables embed the FHS interpreter path
-        # (/lib64/ld-linux-x86-64.so.2) and must not be patchelfed (their
-        # self-check would break; see packages/opencode2.nix), so expose the
-        # store loader at the same path — the same thing NixOS does with nix-ld
-        # on the host, and what the verify sandbox does with a bind.
-        extraCommands = ''
-          mkdir -p lib64
-          ln -s ${pkgs.glibc}/lib64/ld-linux-x86-64.so.2 lib64/ld-linux-x86-64.so.2
-        '';
+        # packages/opencode2.nix patches the bun binary's interpreter to the
+        # store's loader, so nothing has to expose /lib64 here (or anywhere else).
         config = {
           Env = [
             "HOME=/tmp"

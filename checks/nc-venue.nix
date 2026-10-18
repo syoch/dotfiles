@@ -237,18 +237,6 @@ pkgs.testers.runNixOSTest {
           };
         };
 
-        # unpatched (bun) binaries embed /lib64/ld-linux-x86-64.so.2; NixOS
-        # provides it through nix-ld, exactly like the host does (including the
-        # library path — without it the binary starts but cannot load libc).
-        programs.nix-ld.enable = true;
-        programs.nix-ld.libraries = with pkgs; [
-          stdenv.cc.cc
-          openssl
-          gobject-introspection
-          nss
-          nspr
-        ];
-
         # the venue is a single VM, not a public host. NextCloud's vhost is the
         # derived host name, so the VM must resolve it to itself.
         networking.hostName = "venue";
