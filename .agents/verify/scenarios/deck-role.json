@@ -6,7 +6,7 @@
         "type": "function",
         "function": {
           "name": "nextcloud_deck",
-          "arguments": "{\"action\":\"mine\"}"
+          "arguments": "{\"action\":\"create\",\"title\":\"E2E card\"}"
         }
       }
     ]
@@ -18,7 +18,7 @@
         "type": "function",
         "function": {
           "name": "role_send",
-          "arguments": "{\"role\":\"procon-lead\",\"message\":\"deck card shared; please take it\"}"
+          "arguments": "{\"role\":\"venue-b\",\"message\":\"deck card E2E card is ready\"}"
         }
       }
     ]
