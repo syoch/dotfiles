@@ -297,3 +297,73 @@ venue ノード ＋ agent ノード（opencode2 ＋ プラグイン ＋ mock LLM
 **mock LLM の元で Deck カードでタスクを共有し、role_send でメッセージを転送する**シナリオ。
 tier ② 相当（agent 単体）は既にサンドボックス＋`--standalone`＋mock LLM で実現済みなので、E2E の追加要素は
 「実 NC/Deck を相手にすること」と「2 セッション間の role_send」。
+
+## 統合試験（統合試験の充実） — 2026-10-18
+
+`checks/nc-venue.nix` を「起動確認」から**統合試験**に拡張し、**pass**（commit `fb3bbe5`）。
+
+### 何を検証しているか
+1. **venue**: sv01 のモジュールから導出した NextCloud 35 ＋ LDAP ＋ PostgreSQL が立ち上がり install される。
+2. **本物のツールを実 NC に対して実行**: `tools/nextcloud-deck.ts` を **本物の `role-registry.ts`** 経由で
+   VM 内から呼び、`boards` / `create` / `mine` を実行。
+   - `@opencode-ai/plugin` は **identity スタブ**（`tool({...})` が引数をそのまま返し、`tool.schema` は
+     chainable Proxy）で import を通す。実行時は no-op なので意味を変えない。
+   - ドライバは `environment.etc."verify-plugin"` として VM に入れ、`bun drive.ts <action> [title]` で呼ぶ。
+   - 資格情報は `agent_role` に upsert（`nc_uid`/`nc_secret` = テストユーザのログインパスワードで basic 認証が通る）。
+3. **実 NC 側で確認**: 作成したカードが OCS の stacks エンドポイントにも現れることを確認（ツールの出力だけを信じない）。
+
+実測の出力:
+```
+- board 1: Welcome to Nextcloud Deck! (active, editable)
+nextcloud_deck: created card 6 "E2E card" in "To Do", assigned to test-role.
+Welcome to Nextcloud Deck!: - [card 6] E2E card | in "To Do" | assigned: test-role
+```
+
+### 実装で判明した罠（再発防止）
+- **vhost 名**: NextCloud の vhost は導出したホスト名（`venue`）。`Host: localhost` だと**既定 vhost に当たり 404**。
+  VM に `networking.extraHosts = "127.0.0.1 venue"` を入れ、`NEXTCLOUD_URL=http://venue` を使う。
+- **Deck は既定ボードを持つ**: アプリを有効にすると "Welcome to Nextcloud Deck!"（board 1）が自動作成される。
+  ボードを自分で作る必要はない（`POST /boards` は 400 になった）。
+- ツールの `create` は `boards[0]` と stack "To Do" を既定に使う（board_id 不要）。
+
+### まだ残っている E2E
+opencode **サーバ**を VM で起動し、**プラグインを読ませ**、mock LLM を provider にして
+`nextcloud_deck` → `role_send` の台本（`scenarios/deck-role.json`）を走らせ、
+2 セッション間の配送と venue のカードを assert する。
+→ `tools.v2.ts` / `roles.v2.ts` が import する `@opencode-ai/plugin` の面をスタブで覆う必要がある（次の山場）。
+
+## E2E 完了（mock LLM → 本物のプラグイン → sv01 導出 venue） — 2026-10-18（commit `b17ec2c`）
+
+`checks/nc-venue.nix` が **E2E として pass**（VM テスト 62 秒）。構成は単一 VM:
+sv01 導出の venue（NC 35 + LDAP + PG）＋ 本物の opencode サービス（プラグイン: roles / tools / agents-bridge）
+＋ mock LLM（台本）＋ 本物の `nextcloud_deck` / `role_send`。
+
+### 実測の流れ
+```
+⚙ nextcloud_deck {"action":"create","title":"E2E card"}
+⚙ role_send {"role":"venue-b","message":"deck card E2E card is ready"}
+DECK-SHARED-AND-RELAYED
+```
+- 検証 1: 作成カードが **実 NC に存在**（独立クライアント curl で `/index.php/apps/deck/api/v1.0/boards/1/stacks` を確認）
+- 検証 2: 転送メッセージが **対象セッションのモデル要求に到達**（`grep -c` で 1）
+- さらに `tools/nextcloud-deck.ts` を registry 経由で直接叩く統合試験（boards/create/mine）も同テスト内で pass
+
+### 実装で判明した罠（すべて記録・再発防止）
+1. **NixOS VM で unpatched (bun) バイナリを動かすには `programs.nix-ld` を enable ＋ `libraries` まで設定**する
+   （enable だけだと子プロセスが libc を見つけられず `Standalone server exited before reporting readiness`）。
+   ホスト（`components/host/syoch-nix/default.nix`）と同じ libraries を入れる。
+2. **新しい DB は opencode のものでなければならない**: 先に `agent_role` を作ると
+   `Database is not empty and has no session table` で起動拒否。**サーバを先に起動して schema を作らせ、後から seed** する。
+3. **systemd サービスには `HOME` が無い** → role registry が `$HOME/.local/share/...` を見つけられず
+   `unable to open database file`。サービスに `HOME=/root` を渡す（実運用の HM も同じ罠に注意）。
+4. **Deck の stacks は `/index.php/apps/deck/api/v1.0/...`**（`/ocs/v2.php/...` は 404）。
+5. **単一ファイルの Nix パス入力は store で `<hash>-<name>` になる** → `cp` は宛先名を明示する。
+6. `--standalone` ではなく**サービス + `--server`** にすると DB/schema と plugin 配置が自然に揃う（実運用と同じ形）。
+
+### コスト
+- VM テスト 1 回 = **約 60 秒**。ディスクは 3.0G → 2.4G（反復で徐々に消費。必要なら `cleanup` で GC）。
+
+### これで設計（project memory の Phase 0–5）が一通り実装・検証された
+- hermetic なチェック（サンドボックス）: mock-llm-toolcall / mock-llm-turn / nix-parse / role-registry / venue-reachable
+- ambient な health: plugin-load / roles / nextcloud-auth / ocdesk-catalog
+- 統合/E2E: `nix build .#checks.x86_64-linux.nc-venue`（venue 導出 ＋ 本物のツール ＋ E2E）
