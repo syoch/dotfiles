@@ -81,8 +81,8 @@
 
 ## マルチエージェントオーケストレーション
 
-オーケストレーション plugin/cli は廃止。必要な並行検討は **role** を `role_list` で確認し
-`role_send` で並行起動することで代替する（同一サーバー内のプロセス内配送、予算制限なし）。
+オーケストレーション plugin/cli は廃止。並行作業が必要なときは **background subagent**
+を使う（使い捨て・budget 付き。手順は skill `opencode/subagent-delegation`）。
 直接作業で十分な場合は直接作業。
 
 ## タスク完了時の自己評価とトリアージ

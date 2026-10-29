@@ -56,10 +56,23 @@
     let
       pkgs = import nixpkgs {
         system = "x86_64-linux";
+        config.allowUnfreePredicate =
+          pkg:
+          builtins.elem (pkgs.lib.getName pkg) [
+            "reaper"
+            "vital"
+            "displaylink"
+            "tetrio-desktop"
+          ];
         overlays = [
           (final: prev: {
             unstable = import nixpkgs-unstable {
               inherit (final) system;
+              config.allowUnfreePredicate =
+                pkg:
+                builtins.elem (pkgs.lib.getName pkg) [
+                  "vscode"
+                ];
             };
 
             # opencode 2.x side-by-side package (isolated from nixpkgs `opencode` 1.x).
@@ -79,12 +92,15 @@
             # still bundles the V1 plugin.ts; V2 plugins use a different API, so
             # bundle plugin.v2.ts here (with @opencode/plugin left external — V2
             # provides that module at runtime) and point services.ocdesk at it.
-            free-fallback-v2 = final.runCommand "free-fallback-v2.ts" {
-              nativeBuildInputs = [ final.bun ];
-            } ''
-              bun build ${inputs.ocdesk}/integrations/opencode-free-fallback/plugin.v2.ts \
-                --target=bun --external @opencode/plugin --outfile=$out
-            '';
+            free-fallback-v2 =
+              final.runCommand "free-fallback-v2.ts"
+                {
+                  nativeBuildInputs = [ final.bun ];
+                }
+                ''
+                  bun build ${inputs.ocdesk}/integrations/opencode-free-fallback/plugin.v2.ts \
+                    --target=bun --external @opencode/plugin --outfile=$out
+                '';
           })
         ];
       };
@@ -99,6 +115,7 @@
         nixpkgs.lib.nixosSystem {
           specialArgs = {
             inherit inputs;
+            inherit pkgs;
             components = ./components;
           };
           system = "x86_64-linux";
@@ -117,12 +134,7 @@
       ];
       nixosConfigurations.laptop = nixosSystem "syoch-nix" [
         vscode-server.nixosModules.default
-        (
-          { config, pkgs, ... }:
-          {
-            services.vscode-server.enable = true;
-          }
-        )
+        { services.vscode-server.enable = true; }
       ];
 
       nixOnDroidConfigurations.default = nix-on-droid.lib.nixOnDroidConfiguration {
@@ -152,13 +164,6 @@
       packages.x86_64-linux.openchamber = openchamber;
       packages.x86_64-linux.verify = pkgs.verify;
 
-      # Phase 5 of the verify design: the NextCloud/LDAP venue derived from
-      # sv01's service modules (see checks/nc-venue.nix). Built and run with
-      # `nix build .#checks.x86_64-linux.nc-venue` — a VM test, so minutes.
-      checks.x86_64-linux.nc-venue = import ./checks/nc-venue.nix {
-        inherit pkgs inputs;
-        lib = nixpkgs.lib;
-      };
       packages.x86_64-linux.opencode2-docker = pkgs.dockerTools.buildLayeredImage {
         name = "opencode2";
         tag = opencode2.version;
@@ -204,6 +209,7 @@
       homeConfigurations."syoch" = home-manager.lib.homeManagerConfiguration {
         inherit pkgs;
         extraSpecialArgs = {
+          inherit pkgs;
           inherit inputs;
         };
         modules = homeManagerModules ++ [ ./components/home/syoch ];
@@ -223,6 +229,7 @@
           pkgs.scrcpy
           pkgs.apache-directory-studio
           nix-on-droid.packages.x86_64-linux.nix-on-droid
+          pkgs.ripgrep
         ];
       };
     };

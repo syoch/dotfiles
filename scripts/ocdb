@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# ocdb — read-only SQL against the opencode SQLite DB.
+#
+# Exists so that inspecting the DB never needs a hand-written python heredoc
+# (measured: 99 inline `sqlite3.connect` scripts in 60 days).
+#
+#   ocdb "select count(*) from part"          # one-shot, header + columns
+#   ocdb -j "select id from session limit 3"  # JSON output
+#   ocdb .tables                              # dot commands work
+#   ocdb < query.sql                          # read SQL from stdin
+#   ocdb                                      # interactive (read-only)
+#   OPENCODE_DB=~/.../opencode2.db ocdb ...   # another DB
+#
+# Always opened with -readonly: the server is usually holding the file, and a
+# stray write would corrupt a 3.6GB DB.
+set -euo pipefail
+
+DB="${OPENCODE_DB:-$HOME/.local/share/opencode/opencode.db}"
+if [ "${1:-}" = "-d" ] || [ "${1:-}" = "--db" ]; then
+  DB="$2"
+  shift 2
+fi
+
+if ! command -v sqlite3 >/dev/null 2>&1; then
+  echo "sqlite3 not found (expected from home.packages: pkgs.sqlite)" >&2
+  echo "temporary: nix shell nixpkgs#sqlite -c $0 $*" >&2
+  exit 127
+fi
+
+if [ ! -f "$DB" ]; then
+  echo "no db: $DB" >&2
+  exit 1
+fi
+
+flags=(-readonly -header -column)
+if [ "${1:-}" = "-j" ] || [ "${1:-}" = "--json" ]; then
+  flags=(-readonly -json)
+  shift
+fi
+
+if [ $# -gt 0 ]; then
+  exec sqlite3 "${flags[@]}" "$DB" "$*"
+fi
+
+exec sqlite3 "${flags[@]}" "$DB"

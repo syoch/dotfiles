@@ -147,15 +147,12 @@
     ];
   };
 
-  programs.steam = {
-    enable = true;
-  };
-
   networking.hosts = {
     "127.0.0.1" = [
       "z-procon-main.syoch.org"
       "opencode.syoch.org"
       "code.syoch.org"
+      "vnc.syoch.org"
     ];
   };
 
@@ -221,7 +218,6 @@
     socat
     file
     ffmpeg
-    github-desktop
     keepassxc
     cifs-utils
     wshowkeys

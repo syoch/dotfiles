@@ -1,11 +1,18 @@
 import { Plugin } from "@opencode/plugin"
-import { readFile, readdir } from "fs/promises"
+import { readdir } from "fs/promises"
 import { join } from "path"
-import { existsSync } from "fs"
 
-// Injects the .agents catalog (user/project skills and memory topics) into the
-// system prompt, and appends the "Memory Candidates" instruction to compaction
-// summaries. OpenCode V2 plugin API port of agents-bridge.ts.
+// Injects the .agents *memory* topic list into the system prompt, and appends
+// the "Memory Candidates" instruction to compaction summaries. OpenCode V2
+// plugin API port of agents-bridge.ts.
+//
+// Skills are NOT handled here at all: OpenCode discovers ~/.agents/skills and
+// .agents/skills itself, advertises id/name/description at each model step, and
+// loads bodies through the `skill` tool (see https://opencode.ai/v2/docs/skills/).
+// The old catalog injection duplicated that list, costing ~10.5k chars
+// (~2.6k tokens) per step. To keep a skill out of the advertised list while
+// still allowing explicit loads, set `metadata.opencode/autoinvoke: false` in
+// its SKILL.md instead of listing skills here.
 //
 // V2 mapping (https://opencode.ai/docs/build/plugins/migrate-v1):
 //   experimental.chat.system.transform  -> ctx.session.hook("context")
@@ -17,9 +24,7 @@ import { existsSync } from "fs"
 // fall back to the plugin-level project root.
 
 const HOME = process.env.HOME ?? "~"
-const USER_SCOPE = join(HOME, ".agents", "skills")
 const GLOBAL_MEMORY = join(HOME, ".agents", "memory")
-const MAX_ENTRIES_PER_SCOPE = 40
 const MAX_MEMORY_TOPICS = 30
 
 /**
@@ -45,95 +50,6 @@ async function resolveProjectRoot(
     }
   }
   return pluginRoot || process.cwd()
-}
-
-type CatalogEntry = {
-  name: string
-  args: string
-  desc: string
-}
-
-function parseFrontmatter(md: string): { name: string; description: string; args: string } {
-  const out = { name: "", description: "", args: "" }
-  const m = /^---\n([\s\S]*?)\n---/.exec(md)
-  if (!m) return out
-  let activeKey: keyof typeof out | null = null
-  for (const rawLine of m[1].split("\n")) {
-    const line = rawLine.trimEnd()
-    const kv = /^([a-zA-Z_][\w-]*):\s*(.*)$/.exec(line)
-    if (kv) {
-      const key = kv[1] as keyof typeof out
-      if (key in out) {
-        out[key] = kv[2].trim()
-        activeKey = key
-        continue
-      }
-      activeKey = null
-    } else if (activeKey && line.startsWith(" ") && out[activeKey]) {
-      out[activeKey] += " " + line.trim()
-    }
-  }
-  return out
-}
-
-async function scanSkills(base: string): Promise<CatalogEntry[]> {
-  const entries: CatalogEntry[] = []
-  let dirs: string[]
-  try {
-    dirs = (await readdir(base, { withFileTypes: true }))
-      .filter((d) => d.isDirectory() && !d.name.startsWith("."))
-      .map((d) => d.name)
-      .sort()
-  } catch {
-    return entries
-  }
-
-  for (const dir of dirs) {
-    const skillFile = join(base, dir, "SKILL.md")
-    if (!existsSync(skillFile)) continue
-    let md = ""
-    try {
-      md = await readFile(skillFile, "utf8")
-    } catch {
-      continue
-    }
-    const fm = parseFrontmatter(md)
-    const name = fm.name || dir
-    entries.push({ name, args: fm.args, desc: fm.description })
-    if (entries.length >= MAX_ENTRIES_PER_SCOPE) break
-  }
-  return entries
-}
-
-function formatEntry(entry: CatalogEntry, prefix: string): string {
-  const args = entry.args && entry.args !== "-" && entry.args !== "なし" ? ` (${entry.args})` : ""
-  const desc = entry.desc.length > 140 ? entry.desc.slice(0, 140) + "..." : entry.desc
-  return `${prefix}${entry.name}${args}: ${desc}`
-}
-
-async function readUserCatalog(): Promise<string[]> {
-  const lines: string[] = []
-  let categories: string[] = []
-  try {
-    categories = (await readdir(USER_SCOPE, { withFileTypes: true }))
-      .filter((d) => d.isDirectory() && !d.name.startsWith("."))
-      .map((d) => d.name)
-      .sort()
-  } catch {
-    return lines
-  }
-  for (const category of categories) {
-    const entries = await scanSkills(join(USER_SCOPE, category))
-    for (const e of entries) {
-      lines.push(formatEntry(e, `  - ${category}/`))
-    }
-  }
-  return lines
-}
-
-async function readProjectCatalog(base: string): Promise<string[]> {
-  const entries = await scanSkills(base)
-  return entries.map((e) => formatEntry(e, "  - "))
 }
 
 async function walkMarkdownTopics(root: string, dir: string, acc: string[], max: number): Promise<void> {
@@ -176,34 +92,24 @@ export default Plugin.define({
 
     await ctx.session.hook("context", async (event) => {
       const projectRoot = await resolveProjectRoot(ctx, pluginRoot, event?.sessionID)
-      const projectScope = join(projectRoot, ".agents", "skills")
       const projectMemory = join(projectRoot, ".agents", "memory")
 
-      const [userLines, projectLines, projectMem, globalMem] = await Promise.all([
-        readUserCatalog(),
-        readProjectCatalog(projectScope),
+      const [projectMem, globalMem] = await Promise.all([
         readMemoryTopics(projectMemory),
         readMemoryTopics(GLOBAL_MEMORY),
       ])
 
       const blocks: string[] = []
-      if (projectLines.length > 0) {
-        blocks.push(`[agents-bridge] Project-scope asset catalog (${projectScope}/):\n${projectLines.join("\n")}`)
-      }
-      if (userLines.length > 0) {
-        blocks.push(`[agents-bridge] User-scope asset catalog (${USER_SCOPE}/):\n${userLines.join("\n")}`)
-      }
       if (projectMem.length > 0) {
-        blocks.push(`[agents-bridge] Project memory topics: ${projectMem.join(", ")} (read with memory_get)`)
+        blocks.push(`[agents-bridge] Project memory topics: ${projectMem.join(", ")}`)
       }
       if (globalMem.length > 0) {
-        blocks.push(`[agents-bridge] Global memory topics: ${globalMem.join(", ")} (read with memory_get)`)
+        blocks.push(`[agents-bridge] Global memory topics: ${globalMem.join(", ")}`)
       }
       if (blocks.length === 0) return
 
       const block =
-        blocks.join("\n") +
-        "\nRead the corresponding SKILL.md under .agents/ or memory topic when a task matches."
+        blocks.join("\n") + "\nLong-term memory: memory_get to read, memory_find to search."
 
       const blockMatches = (entry: unknown): boolean => systemEntryText(entry).includes("[agents-bridge]")
       const part = { type: "text", text: block } as { type: string; text: string }

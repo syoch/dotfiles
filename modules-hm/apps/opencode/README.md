@@ -216,26 +216,13 @@ Requires/After = opencode.service
 - Verify with `curl -s localhost:12002/api/opencode/compatibility` →
   `{"state":"compatible","version":"2.0.32",…}`.
 
-## Roles (role registry + delivery)
+## Roles (retired)
 
-Roles replaced the Talk venue. A role is a **named session inside a logical
-project**, kept in the OpenCode DB (`agent_role`: project, role, session_id,
-nc_uid, nc_secret, description, is_leader). The key is the logical project
-(`dotfiles`, `procon`, ...), not the opencode project id, because one logical
-project spans repositories — `dotfiles-lead` lives in dotfiles,
-`dotfiles-ocdesk` in the ocdesk repo and `dotfiles-portal` in infrastructure,
-and they must find each other. `roles.v2.ts` registers two tools:
-
-- `role_list` — the roles of the caller's logical project (its own role row,
-  else the repository it runs in)
-- `role_send` — hand work to another role's session with an in-process
-  `ctx.session.prompt` (fire-and-forget; no delegation budget, no copy post)
-
-Because every role session lives in this same server there is no endpoint
-discovery, no bridge and no HTTP round trip. The NextCloud side stays: each role
-is an LDAP-backed NextCloud user, `nc_uid`/`nc_secret` is what
-`nextcloud_deck` / `nextcloud_files` authenticate with, and the logical project
-is the NextCloud group the role shares into.
+Roles (named sessions in `agent_role`, `role_send`/`role_list` delivery) were
+retired: work goes to one-shot background subagents (skill
+`opencode/subagent-delegation`), cross-session delivery is a direct
+`POST /api/session/<id>/prompt`, and only `server_restart` remains as a plugin
+(`restart.v2.ts`). The NextCloud/LDAP side is deleted with them.
 
 The human UI is OpenChamber (`:12002`), not Talk.
 
@@ -305,8 +292,7 @@ hm-module.opencode.agents.enable = false;
 - `modules-hm/apps/opencode/tools.v2.ts` - V2 plugin: registers every custom tool
 - `modules-hm/apps/opencode/tasks.ts` - tmux-backed task tool (implementation)
 - `modules-hm/apps/opencode/agents.ts`, `memory.ts`, `tools/*.ts` - tool implementations imported by `tools.v2.ts`
-- `modules-hm/apps/opencode/roles.v2.ts` - V2 plugin: role registry + `role_list` / `role_send`
-- `modules-hm/apps/opencode/role-registry.ts` - `agent_role` access shared by the plugin and the NextCloud tools
+- `modules-hm/apps/opencode/restart.v2.ts` - V2 plugin: server restart with resume
 - `free-fallback.ts` (at `~/.config/opencode/plugins/`) - the ocdesk V2 plugin, bundled by `flake.nix` and placed by ocdesk's home-manager module, not a file in this repo
 - `modules-hm/apps/opencode/AGENTS.global.md` - global behavioral rules
 - `config/agents/**` - user-scope catalog (~/.agents)

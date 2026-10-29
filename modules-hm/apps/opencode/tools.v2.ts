@@ -18,14 +18,12 @@ import { Plugin } from "@opencode/plugin"
 // `<file>` for a default export), but V2 sanitizes unsupported characters in a
 // tool name to `_` (hyphens become underscores).
 //
-// The Talk venue tools (talk_post_post / talk_delegate / talk_roles) were
-// removed with the Talk frontend; roles.v2.ts owns role-to-role delivery now.
+// Cross-session delivery is a direct POST /api/session/<id>/prompt;
+// see skill `global/project-lead` for the procedure.
 
 import * as agents from "./agents.ts"
 import * as memory from "./memory.ts"
 import * as tasks from "./tasks.ts"
-import nextcloudDeck from "./tools/nextcloud-deck.ts"
-import nextcloudFiles from "./tools/nextcloud-files.ts"
 
 type V1Tool = {
   description: string
@@ -227,41 +225,6 @@ export default Plugin.define({
       { name: "tasks_kill", impl: tasks.kill as V1Tool, input: object({ taskId: str("Task ID") }, ["taskId"]) },
       { name: "tasks_list", impl: tasks.list as V1Tool, input: object({}) },
       { name: "tasks_cleanup", impl: tasks.cleanup as V1Tool, input: object({}) },
-
-      {
-        name: "nextcloud_deck",
-        impl: nextcloudDeck as V1Tool,
-        input: object(
-          {
-            action: {
-              type: "string",
-              enum: ["mine", "take", "create", "move", "boards", "stacks", "cards"],
-              description: "What to do.",
-            },
-            board_id: num("Board to act on."),
-            card_id: num("Card to act on, for 'take' and 'move'."),
-            title: str("For 'create': the card title."),
-            description: str("For 'create': optional body."),
-            stack: str("For 'create' and 'move': stack title."),
-            include_archived: bool("Include archived cards in listings."),
-          },
-          ["action"],
-        ),
-      },
-      {
-        name: "nextcloud_files",
-        impl: nextcloudFiles as V1Tool,
-        input: object(
-          {
-            action: { type: "string", enum: ["ls", "shares", "publish"], description: "What to do." },
-            path: str("Defaults to '/shared/<title>.md' for publish."),
-            content: str("For publish: the file body (markdown)."),
-            title: str("For publish: filename to derive from."),
-            note: str("Optional note attached to a share."),
-          },
-          ["action"],
-        ),
-      },
     ]
 
     await ctx.tool.transform((editor) => {

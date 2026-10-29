@@ -113,12 +113,10 @@ in
       };
     };
 
-    roles = {
+    restart = {
       enable = mkEnableOption ''
-        the role registry and role-to-role delivery (roles.v2.ts). Roles are
-        named sessions inside a project, kept in the OpenCode DB (`agent_role`);
-        `role_send` hands work to another role's session in-process, with no
-        Talk venue and no delegation budget.
+        the server-restart tool (restart.v2.ts). Restarts opencode.service via
+        a detached helper and resumes the calling session afterwards.
       '';
     };
 
@@ -174,7 +172,10 @@ in
 
     # `verify` — repository check runner (see hm-module.opencode.verify).
     # Checks are declared in each repository under .agents/checks/<name>/run.
-    home.packages = mkIf cfg.verify.enable [ cfg.verify.package ];
+    # sqlite3 backs scripts/ocdb (read-only inspection of the opencode DB).
+    home.packages =
+      [ pkgs.sqlite ]
+      ++ optionals cfg.verify.enable [ cfg.verify.package ];
 
     systemd.user.services.chromium-cdp = {
       Unit.Description = "Chromium CDP Server";
@@ -189,6 +190,70 @@ in
         RestartSec = 5;
       };
       Install.WantedBy = [ "default.target" ];
+    };
+
+    # The shared browser accumulates zombie service-worker targets: a Chrome
+    # quirk where the registration is gone (getRegistrations() is empty) but the
+    # target lingers, and Target.closeTarget does not remove it. Every local dev
+    # server the tests touch registers one (measured origins: 8090, 10003,
+    # 10004, 12002, 3001), so the accumulation is unbounded over a long uptime.
+    #
+    # A daily restart is the backstop (verified: a restart leaves zero
+    # service-worker targets). Harnesses still clean up before connecting and may
+    # block /service-worker.js themselves; 03:00 keeps the restart out of the way.
+    systemd.user.services.chromium-cdp-restart = {
+      Unit.Description = "Restart the shared CDP browser (reap zombie service workers)";
+      Service = {
+        Type = "oneshot";
+        ExecStart = "${pkgs.systemd}/bin/systemctl --user restart chromium-cdp.service";
+      };
+    };
+    systemd.user.timers.chromium-cdp-restart = {
+      Unit.Description = "Daily restart of the shared CDP browser";
+      Timer = {
+        OnCalendar = "*-*-* 03:00:00";
+        Persistent = false;
+      };
+      Install.WantedBy = [ "timers.target" ];
+    };
+
+    # Weekly harness-friction scan: the detectors in scripts/feedback look for
+    # degradation in the agent environment (exploration cost, unused skills,
+    # stale CLI references, instructions that bypass the tools) and file the
+    # findings as cards on the Deck board "Agent Harness" (id 10).
+    #
+    # The scan is stateless: the board is the only mutable state, and a
+    # fingerprint that is already on the board is never proposed again. It
+    # authenticates as the existing dotfiles-lead role, so no new secret and
+    # no new role row is involved -- and it stays a user unit for the same
+    # reason opencode.service is one: a root-owned credential would still be
+    # readable by everything running as this user.
+    systemd.user.services.harness-feedback-scan = {
+      Unit.Description = "Scan the agent harness for friction and file SQLite findings";
+      Service = {
+        Type = "oneshot";
+        WorkingDirectory = "%h/dotfiles";
+        ExecStart = "${pkgs.bun}/bin/bun %h/dotfiles/scripts/feedback scan --create";
+        Environment = [
+          "OPENCODE_DB=%h/.local/share/opencode/opencode.db"
+          "DOTFILES_REPO=%h/dotfiles"
+          "HARNESS_DB=%h/.local/share/opencode/harness/harness.db"
+        ];
+        # Reads the opencode DB and the skill catalog, writes only to the
+        # local findings database (no Deck involved).
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+      };
+    };
+    systemd.user.timers.harness-feedback-scan = {
+      Unit.Description = "Weekly harness-friction scan (Mondays 09:00)";
+      Timer = {
+        OnCalendar = "Mon 09:00";
+        # Run the missed scan after a reboot, so a week is never skipped.
+        Persistent = true;
+        RandomizedDelaySec = "10min";
+      };
+      Install.WantedBy = [ "timers.target" ];
     };
 
     # Playwright MCP server, always-on with HTTP transport (:8931).
@@ -277,7 +342,7 @@ in
     # OpenCode V2 note: V1 plugins do not run, and `.opencode/tools/*.ts` files
     # are no longer discovered. Everything is therefore a V2 plugin:
     #   plugins/agents-bridge.ts (agents-bridge.v2.ts) catalog injection
-    #   plugins/roles.v2.ts      role registry + role-to-role delivery
+    #   plugins/restart.v2.ts      server restart with resume
     #   plugins/tools.v2.ts      registers every custom tool via ctx.tool.transform
     # The tool implementations still live in tools/ and agents.ts/memory.ts/
     # tasks.ts as plain modules imported by tools.v2.ts; they are NOT symlinked
@@ -290,10 +355,10 @@ in
         ".agents".source = config.lib.file.mkOutOfStoreSymlink "${dotfiles}/config/agents";
       })
 
-      # Role registry + role-to-role delivery (replaces the Talk venue path).
-      (mkIf cfg.roles.enable {
-        ".config/opencode/plugins/roles.v2.ts".source =
-          config.lib.file.mkOutOfStoreSymlink "${opencodeSrc}/roles.v2.ts";
+      # Server restart with resume (replaces the old roles plugin).
+      (mkIf cfg.restart.enable {
+        ".config/opencode/plugins/restart.v2.ts".source =
+          config.lib.file.mkOutOfStoreSymlink "${opencodeSrc}/restart.v2.ts";
       })
 
       # V2 custom tools: one plugin registers all of them (tools/ and

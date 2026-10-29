@@ -9,11 +9,10 @@
   home.homeDirectory = "/home/syoch";
   home.stateVersion = "25.05";
 
-  nixpkgs.config.allowUnfree = true;
   programs.home-manager.enable = true;
 
   imports = [
-    ./audio.nix
+    # ./audio.nix
     inputs.ocdesk.homeManagerModules.ocdesk
   ];
 
@@ -44,11 +43,12 @@
   hm-module.ssh.enable = true;
   hm-module.wezterm.enable = true;
   hm-module.firefox.enable = true;
-  hm-module.obs-studio.enable = true;
+  # hm-module.obs-studio.enable = true;
   hm-module.syncthing.enable = true;
-  hm-module.prismlauncher.enable = true;
+  # hm-module.prismlauncher.enable = true;
   programs.joplin-desktop.enable = true;
   programs.vscode.enable = true;
+  programs.vscode.package = pkgs.unstable.vscode;
   services.tailscale-systray.enable = true;
 
   hm-module.gpg-agent.enable = true;
@@ -77,7 +77,7 @@
   hm-module.opencode.enable = true;
   hm-module.opencode.package = pkgs.opencode2;
   hm-module.opencode.openchamber.enable = true;
-  hm-module.opencode.roles.enable = true;
+  hm-module.opencode.restart.enable = true;
   hm-module.opencode.tasks.enable = true;
   hm-module.opencode.agents.enable = true;
   hm-module.opencode.design-agent.enable = true;

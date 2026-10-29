@@ -13,3 +13,5 @@ dotfiles.tgz
 result-droid
 result-droid-*
 .droid-*
+# session-map: runtime analysis data (session ids/titles), not source
+tools/session-map/data.json

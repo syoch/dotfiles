@@ -49,7 +49,6 @@
         ];
       };
     };
-    appstoreEnable = true;
 
     config.adminpassFile = config.sops.secrets."nextcloud-admin-password".path;
     settings.trusted_domains = [

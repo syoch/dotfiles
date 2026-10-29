@@ -37,7 +37,13 @@
 		"cSpell.words": [
 			"nographic"
 		],
-		// "saveAndRun": {"commands": [{"cmd": "[ -f ./run ] && ./run"}]}
+		"saveAndRun": {
+			"commands": [
+				{
+					"cmd": "[ -f ./run ] && ./run"
+				}
+			]
+		},
 		"Lua.workspace.library": [
 			"/usr/share/hypr/stubs"
 		]
