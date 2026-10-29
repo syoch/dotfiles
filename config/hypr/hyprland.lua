@@ -130,7 +130,7 @@ hl.window_rule({
 
 hl.window_rule({
   name  = "Float (by class)",
-  match = { class = "^(firefox|wlfreerdp|Qemu-kvm|scrcpy)$" },
+  match = { class = "^(firefox|wlfreerdp|Qemu-kvm|scrcpy|fl64.exe)$" },
   float = true,
 })
 hl.window_rule({
