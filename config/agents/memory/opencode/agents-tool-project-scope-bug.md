@@ -44,3 +44,24 @@ skills at once:
 ```bash
 for f in .agents/skills/*/SKILL.md; do printf '%-55s ' "$f"; head -1 "$f"; done
 ```
+
+## 追加 (2026-10-19): project カテゴリは `agents_add` では作れない
+
+`agents_categories` は `scopes.project = ["project"]` を返すのに、
+`agents_add(category="project", ...)` は
+`category 'project' not found. Run agents_categories for valid categories.` で失敗する
+（カテゴリ検証が project スコープを見ていない）。
+
+**回避策（これで動く）**: プロジェクトカタログはフラットなので
+`<repo>/.agents/skills/<name>/SKILL.md` を直接書く。`.agents/skills/` を掘れば
+agents-bridge が次ターンで自動的にカタログへ載せる（実績あり）。
+frontmatter は `name`（ディレクトリ名と一致）+ `description` のみでよい。
+
+検証はこれで一括:
+
+```bash
+for f in .agents/skills/*/SKILL.md; do
+  d=$(basename $(dirname "$f")); n=$(sed -n '2p' "$f" | sed 's/^name: *//')
+  printf '%-28s first=%-4s %s\n' "$d" "$(head -1 "$f")" "$([ "$d" = "$n" ] && echo OK || echo NG)"
+done
+```

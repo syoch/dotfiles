@@ -8,6 +8,16 @@
 
 # 統合バックログ（テーマ別・重複統合済み）
 
+> **2026-10-21 移行**: A–G の項目は NextCloud Deck ボード **「Agent Harness」（board id 10）** の
+> カードへ移行済み（card 111–117、各カードが 1 テーマ。correction を含む個別項目は
+> カード description の「移行元の項目」節を参照）。**この節は正本ではない**。
+> 追加・修正は Deck 側で行い、ここは参照に留める。
+> 移行の正本・設計: dotfiles project scope memory `design/harness-feedback`
+
+<details><summary>移行前の A–G（2026-10-17 スナップショット、参照用）</summary>
+
+
+
 ## A. 検証の定型化と後始末ゼロ 【優先1】
 - **検証が最も重い**（一時サーバ/一時プロジェクト/run/ログ grep/セッション削除 13 件、かつ両者が二重検証）
   → `opencode run --ephemeral`・`--session-tag`＋`session delete --tag`（upstream）／`verify:` ブロックを
@@ -66,7 +76,8 @@
 - **`/tmp/opencode/<proj>` に約 300 ファイルで索引が無い** → プロジェクト別 `/tmp` マニフェストを自動更新 出典: procon#9
 - **出力の暴走が 1 回**（自己回復に数ターン） → 反復検出・出力上限・早期カット 出典: procon#10
 
----
+</details>
+
 
 # 実測済み（このハーネスで解決したもの）
 - `role_list`（`project` / `all`）・`role_send`（`role` / `project/role`、横断検索）・**`session_wait`**・**`server_restart`**
