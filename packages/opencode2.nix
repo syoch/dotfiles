@@ -8,8 +8,8 @@
   # both variants of 2.0.32 work unpatched (verified by hash comparison and dual
   # invocation paths — the earlier "broken AVX2 artifact" symptom was actually
   # caused by patchelf, see below).
-  version ? "2.0.32",
-  hash ? "sha256-LuLeh14BrhFkhQ8pCeSrt8Q/IfBlywfsnG7qwQQa2vo=",
+  version ? "2.2.5",
+  hash ? "sha256-hzhWrLqnHF7Y32Qz4xLfoMgqhuLN37nYDwoxEjqRegg=",
 }:
 pkgs.stdenvNoCC.mkDerivation {
   pname = "opencode2";
@@ -85,7 +85,7 @@ pkgs.stdenvNoCC.mkDerivation {
     pname = "opencode2";
   };
 
-  meta = with lib; {
+  meta = {
     description = "OpenCode 2 CLI (opencode 2.x, npm release build) — isolated side-by-side package";
     platforms = [ "x86_64-linux" ];
     mainProgram = "opencode";

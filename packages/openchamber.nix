@@ -1,5 +1,4 @@
 {
-  lib,
   stdenv,
   fetchurl,
   buildNpmPackage,
@@ -10,14 +9,14 @@
 
 buildNpmPackage rec {
   pname = "openchamber";
-  version = "2.4.0";
+  version = "2.6.1";
 
   # Published tarball of @openchamber/web. It already contains the built server
   # (server/, dist/, public/), so there is no build step — only the dependency
   # tree has to be materialized.
   src = fetchurl {
     url = "https://registry.npmjs.org/@openchamber/web/-/web-${version}.tgz";
-    hash = "sha256-nFI0hvsgv0rmmUuQDy9tVW8nfR2NyemAA/xG9FrmPss=";
+    hash = "sha256-btsIS76waXSkgVs6xzyT6PqBiHvIumJR3xpS/Jz5M6s=";
   };
 
   # The tarball ships a bun.lock, not a package-lock.json. The committed
@@ -30,7 +29,7 @@ buildNpmPackage rec {
     cp ${./openchamber/package-lock.json} package-lock.json
   '';
 
-  npmDepsHash = "sha256-PBjAmmU3KgRwCznY9x/wQSgxfuJofOhs0a5CCr/3Sjw=";
+  npmDepsHash = "sha256-E4gMcz+/t5tBDiuOafkknDs2b/IyhFoIKLXaFN7Kztw=";
 
   dontNpmBuild = true;
 

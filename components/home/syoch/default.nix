@@ -81,6 +81,7 @@
   hm-module.opencode.tasks.enable = true;
   hm-module.opencode.agents.enable = true;
   hm-module.opencode.design-agent.enable = true;
+  hm-module.opencode.lead-agent.enable = true;
   hm-module.opencode.memory-tool.enable = true;
   hm-module.opencode.global-agents.enable = true;
   hm-module.opencode.free-fallback.enable = true;

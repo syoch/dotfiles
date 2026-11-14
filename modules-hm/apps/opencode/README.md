@@ -9,8 +9,7 @@ auto-generated from tool-call patterns.
 
 | Option | Behavior |
 |---|---|
-| `tasks` | tmux-backed background task tool (`tasks.ts`) |
-| `agents` | `.agents` catalog: symlink `~/.agents`, enable `agents_*` tools, activate agents-bridge plugin |
+| `agents` | `.agents` catalog: symlink `~/.agents`, activate agents-bridge plugin (skills are discovered by OpenCode itself) |
 | `design-agent` | Consult-only primary agent for design discussions |
 | `memory-tool` | Long-term memory tools at project/global scope |
 | `global-agents` | Global behavioral rules file (`AGENTS.md`) |
@@ -21,13 +20,11 @@ auto-generated from tool-call patterns.
 
 | Feature | Source | Behavior |
 |---|---|---|
-| Agents-bridge | `agents-bridge.v2.ts` (V2 plugin) | Reads the `.agents` catalog and injects a compact `[agents-bridge]` block into the system prompt on every agent-loop request. |
+| Agents-bridge | `agents-bridge.v2.ts` (V2 plugin) | Appends the "Memory Candidates" instruction to compaction summaries. Memory topics are **not** injected into the system prompt (see Memory tools). |
 | Global agent rules | `AGENTS.global.md` -> `~/.config/opencode/AGENTS.md` | Behavioral rules: native-first processing, lossless collection, /tmp workspace protection, `.agents` catalog management, and the knowledge-driven skillification flow (§4). |
 | Design agent | `agents/design.md` -> `~/.config/opencode/agents/design.md` | Consult-only primary agent (`design`) for design discussions. Requirements elicitation, logic/architecture design, tradeoff analysis. Never implements or pushes toward implementation; records settled design decisions to `<project>/.agents/memory/`. |
 | User-scope catalog | `config/agents/skills/` -> `~/.agents/skills/` | Tech-stack-categorized reusable assets (`<category>/<skill>/SKILL.md`), symlinked into the home dir. Catalog is derived dynamically from the SKILL.md tree (no MANIFEST). |
-| Agents tools | `agents.ts` (implementations) | `agents_categories` / `agents_list` / `agents_add` / `agents_update` / `agents_rename` / `agents_remove` / `agents_show` — manage the `.agents` catalogs by scanning the directory tree and SKILL.md frontmatter. Registered by `tools.v2.ts` (V2). |
-| Memory tools | `memory.ts` (implementations) | Durable long-term memory at project (`.agents/memory/`) and global (`~/.agents/memory/`) scope: `memory_save` (save/overwrite/append) / `memory_get` / `memory_list` / `memory_remove`. Registered by `tools.v2.ts` (V2). |
-| Task tool | `tasks.ts` (implementations) | Background tasks run as one window per task inside the dedicated `oc-tasks` tmux session (the user's own windows are never touched). Status cross-checks the running marker against pane liveness (externally closed windows report `terminated`). With `command` omitted, `tasks_start` runs the project service definition `.agents/services/<name>.sh`. Registered by `tools.v2.ts` (V2). |
+| Memory tools | `memory.ts` (implementations) | Durable long-term memory at project (`.agents/memory/`) and global (`~/.agents/memory/`) scope: `memory_save` (save/overwrite/replace) / `memory_get` / `memory_list` / `memory_find` / `memory_remove`. Registered by `tools.v2.ts` (V2). |
 
 auto-skill / auto-notes were **removed**: repetition-based auto-generation
 produced noisy, unmanaged SKILL.md files (see
@@ -42,14 +39,14 @@ are registered on a domain (`ctx.session.hook("context", …)` instead of
 `experimental.chat.system.transform`), and `.opencode/tools/*.ts` files are no
 longer discovered.
 
-- **Plugins** (all V2): `agents-bridge.v2.ts` (catalog injection + the
-  compaction "Memory Candidates" instruction), `roles.v2.ts` (role registry +
-  role-to-role delivery), and the ocdesk `free-fallback` bundle.
+- **Plugins** (all V2): `agents-bridge.v2.ts` (the compaction "Memory
+  Candidates" instruction), `roles.v2.ts` (role registry + role-to-role
+  delivery), and the ocdesk `free-fallback` bundle.
 - **Tools**: `tools.v2.ts` registers every custom tool through
   `ctx.tool.transform(editor => editor.add({…}))`. A registered tool is
   Code-Mode-only unless it sets `options: { codemode: false }`, which these do
   because the model must call them directly. The implementations stay as plain
-  modules (`agents.ts`, `memory.ts`, `tasks.ts`, `tools/*.ts`) that
+  modules (`memory.ts`, `tools/*.ts`) that
   `tools.v2.ts` imports — they are no longer symlinked into
   `~/.config/opencode/tools/`.
 - **Tool names are sanitized**: V2 replaces unsupported characters in a tool
@@ -68,32 +65,22 @@ SKILL.md trees and reads each file's frontmatter (`name`/`description`):
 - **User scope** `~/.agents/skills/<category>/<name>/SKILL.md`
 - **Project scope** `<cwd>/.agents/skills/<name>/SKILL.md`
 
-It also indexes **long-term memory topics** (`<cwd>/.agents/memory/**`,
-`~/.agents/memory/**`) and injects them so agents autonomously
-consult `memory_get`/`memory_save` without being told to.
+It renders a compact list (`category/name: desc`), so the agent knows which
+reusable assets exist and where to read the full details. No MANIFEST.md is
+maintained — the directory tree + frontmatter is the single source of truth.
 
-It renders a compact list (`category/name: desc`) plus the memory
-topic index, so the agent knows which reusable assets and stored context
-exist and where to read the full details. No MANIFEST.md is maintained — the
-directory tree + frontmatter is the single source of truth.
+Long-term memory is **not** injected here. An injected topic list changed on
+every `memory_save` (invalidating the prompt prefix), was capped after a
+directory-order walk (16 of 46 global notes silently dropped), and grew with
+every note. Discovery is now the search order in `AGENTS.global.md`.
 
-## Agents tools
+## Skills
 
-`agents_*` tools manage the catalogs by operating on the SKILL.md tree
-(never editing a MANIFEST):
-
-- `agents_categories` — list valid categories (`project` = project root, plus
-  existing user-scope categories)
-- `agents_list` — list entries (optionally filtered by category)
-- `agents_add` — create a skill (`SKILL.md` with generated frontmatter);
-  rejects unknown categories; `force=true` overwrites
-- `agents_update` — replace description/body
-- `agents_rename` — rename/move a skill to another category (incl. `project`)
-- `agents_remove` — delete a skill (requires `force=true`)
-- `agents_show` — read a skill's full content
-
-New categories are **not** auto-created by the tools (unknown categories are
-rejected); create them with the Shell tool when the user requests it.
+Skills are discovered natively by OpenCode from `~/.agents/skills/<name>/SKILL.md`
+and `<repo>/.agents/skills/<name>/SKILL.md` (flat, no category folders). The
+description is injected every step; the body is read through the `skill` tool.
+There is no catalog-management tool: write the files directly and validate with
+`verify skill-shape` (name == directory, description budget, references exist).
 
 ## Design agent (design)
 
@@ -128,9 +115,34 @@ catalog (reusable procedures) — memory holds **context/knowledge** notes.
 
 - Scopes: `project` (`<cwd>/.agents/memory/<topic>.md`, git-managed) and
   `global` (`~/.agents/memory/<topic>.md`, git-managed)
-- `memory_save` — write with `mode`: `save` (new only, error if exists),
-  `overwrite` (replace), `append` (extend)
-- `memory_get` / `memory_list` / `memory_remove`
+- Notes hold the **current state only**. History belongs to git; dated
+  measurements and run logs belong to project docs. A note that accumulates
+  dated sections is a note that grew by accretion.
+- `memory_save` — write with `mode`:
+  - `save` (new only, error if the topic exists)
+  - `overwrite` (replace the whole note)
+  - `replace` (swap whole sections named by `replaces`, exact heading match;
+    duplicates need `all=true`). There is **no `append`** — adding to a note
+    requires reading it and writing the current state.
+- Structure rules (violations are counted, never inferred from size):
+  - the first H2 must be `## TL;DR`
+  - dated headings and `追記`/`訂正`/`修正`/`追加` headings are violations
+  - `save`/`overwrite` require zero violations; `replace` requires the count
+    not to increase, so pre-existing notes can be repaired section by section
+  - `replace` also rejects a write that would leave duplicate headings
+- `memory_find` — body search across `project`, `global`, or `both` (default).
+  Returns, per matching note, the **headings** of the sections that matched,
+  never line text, so the caller can decide whether to `memory_get`.
+- `memory_list` — without `prefix`, namespace counts only
+  (`knowledge(26) conventions(9)`); with `prefix`, the topics in that namespace
+  and their age. Splitting notes therefore does not grow the listing.
+- `memory_get` / `memory_remove`
+- Write responses carry `bytes` and `percentileInScope` (relative to the
+  scope's own distribution), never an absolute size threshold.
+- Memory topics are **not** injected into the system prompt. Discovery is the
+  search order in `AGENTS.global.md` (`memory_find` → `memory_list` →
+  `websearch` → `rg`/`git`), so the prompt prefix stays stable as notes are
+  added.
 - Used by the design agent for design records (`design/<topic>`) and by any
   agent for lasting context.
 
@@ -146,8 +158,8 @@ catalog (reusable procedures) — memory holds **context/knowledge** notes.
 - `.agents` catalog layout (SKILL.md tree + frontmatter as the source of truth)
 - Knowledge-driven skillification: when knowledge is gained (non-obvious
   procedure, pitfalls, recovery steps, repetition), skillify it immediately
-  into `<scope>/.agents/skills/<category>/<name>/SKILL.md` via the `agents_*` tools,
-  then verify it is reproducible.
+  into `<scope>/.agents/skills/<name>/SKILL.md` directly, then verify it is
+  reproducible and passes `verify skill-shape`.
 
 ## Free-tier fallback plugin
 
@@ -220,7 +232,7 @@ Requires/After = opencode.service
 
 Roles (named sessions in `agent_role`, `role_send`/`role_list` delivery) were
 retired: work goes to one-shot background subagents (skill
-`opencode/subagent-delegation`), cross-session delivery is a direct
+the `lead` agent definition), cross-session delivery is a direct
 `POST /api/session/<id>/prompt`, and only `server_restart` remains as a plugin
 (`restart.v2.ts`). The NextCloud/LDAP side is deleted with them.
 
@@ -237,7 +249,11 @@ systemd user services:
                          (Requires+After chromium-cdp)
   opencode.service       (Requires+After both above)
 
-opencode mcp.playwright = { type="remote"; url="http://localhost:8931/mcp" }
+opencode mcp.servers.playwright = {
+  type = "remote";
+  url = "http://localhost:8931/mcp";
+  disabled = true; # enable at runtime with /mcps or in a project opencode.json
+}
 Python scripts          = p.chromium.connect_over_cdp("http://localhost:9222")
 ```
 
@@ -246,7 +262,9 @@ Python scripts          = p.chromium.connect_over_cdp("http://localhost:9222")
   Headed switch: `systemctl --user set-environment CHROMIUM_HEADED=1 &&
   systemctl --user restart chromium-cdp` (`0` + restart to go back).
 - `playwright-mcp.service` — store node binary runs cli.js directly (the user
-  service PATH has no node/npx). Its npm dep lives in an isolated prefix
+  service PATH has no node/npx). The server stays available on :8931, but the
+  opencode client is disabled by default so the tool catalog stays small;
+  enable it at runtime with `/mcps`. Its npm dep lives in an isolated prefix
   `~/.local/share/opencode-mcp` provisioned by the `opencodeMcp` activation
   script — NOT in `~/.config/opencode/package.json`, because opencode rewrites
   that file on startup and strips deps it does not manage.
@@ -257,8 +275,9 @@ Python scripts          = p.chromium.connect_over_cdp("http://localhost:9222")
   dedicated Chromium (~2.2-2.4s, dominated by page load; note launch() itself
   benefits from the page-cache warmth the resident browser provides). The
   accepted win is **no Chromium spawn spikes** — the desktop never hiccups —
-  plus one warm browser, warm MCP tools for every session, shared state, and
-  no libstdc++ dance for Python.
+  plus one warm browser, shared state, and no libstdc++ dance for Python.
+  MCP tools are intentionally off by default; `/mcps` connects them when
+  browser automation is needed.
 
 ## Activation
 
@@ -288,10 +307,9 @@ hm-module.opencode.agents.enable = false;
 ## Files
 
 - `modules-hm/apps/opencode.nix` - the module
-- `modules-hm/apps/opencode/agents-bridge.v2.ts` - V2 plugin: catalog injection + compaction instruction
+- `modules-hm/apps/opencode/agents-bridge.v2.ts` - V2 plugin: compaction instruction
 - `modules-hm/apps/opencode/tools.v2.ts` - V2 plugin: registers every custom tool
-- `modules-hm/apps/opencode/tasks.ts` - tmux-backed task tool (implementation)
-- `modules-hm/apps/opencode/agents.ts`, `memory.ts`, `tools/*.ts` - tool implementations imported by `tools.v2.ts`
+- `modules-hm/apps/opencode/memory.ts`, `tools/*.ts` - tool implementations imported by `tools.v2.ts`
 - `modules-hm/apps/opencode/restart.v2.ts` - V2 plugin: server restart with resume
 - `free-fallback.ts` (at `~/.config/opencode/plugins/`) - the ocdesk V2 plugin, bundled by `flake.nix` and placed by ocdesk's home-manager module, not a file in this repo
 - `modules-hm/apps/opencode/AGENTS.global.md` - global behavioral rules

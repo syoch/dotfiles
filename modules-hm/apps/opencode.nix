@@ -41,6 +41,13 @@ in
       '';
     };
 
+    lead-agent = {
+      enable = mkEnableOption ''
+        lead agent: project lead that plans, delegates to background subagents,
+        and accepts results by machine check. Does not do the work itself.
+      '';
+    };
+
     memory-tool = {
       enable = mkEnableOption ''
         memory tools: durable long-term memory at project (.agents/memory/) and global (~/.agents/memory/)
@@ -158,24 +165,63 @@ in
           "memory_*" = "allow";
         };
 
-        # Playwright MCP runs as the always-on playwright-mcp.service
-        # (HTTP transport on :8931) which attaches every session to the
-        # shared chromium-cdp browser. Python scripts share the same browser
-        # by connecting to CDP :9222 directly.
-        mcp.playwright = {
+        providers.logfare = {
+          name = "logfare";
+          package = "@opencode/ai/providers/openai-compatible";
+          settings.baseURL = "https://logfare.ai/v1";
+
+          models."deepseek-v4.1-flash-1017".name = "DeepSeek V4.1 Flash 1017";
+          models."deepseek-v4.1-flash-1017".limit.context = 1048576;
+
+          models."glm-5.3".name = "GLM 5.3";
+          models."glm-5.3".limit.context = 262144;
+
+          models."glm-5.3-flash".name = "GLM 5.3 Flash";
+          models."glm-5.3-flash".limit.context = 1048576;
+
+          models."kimi-k2.7-code".name = "Kimi K2.7 Code";
+          models."kimi-k2.7-code".limit.context = 262144;
+
+          models."auto".modelID = "logfare/auto";
+          models."auto".name = "Auto (logfare)";
+          models."auto".limit.context = 1048576;
+
+          models."qwen-3.8-27b".name = "Qwen 3.8 27B";
+          models."qwen-3.8-27b".limit.context = 262144;
+          models."qwen-3.8-27b".variants = [
+            {
+              id = "xhigh";
+              settings.reasoningEffort = "xhigh";
+            }
+            {
+              id = "medium";
+              settings.reasoningEffort = "medium";
+            }
+            {
+              id = "low";
+              settings.reasoningEffort = "low";
+            }
+          ];
+        };
+
+        # Playwright MCP runs as playwright-mcp.service (HTTP transport on
+        # :8931) which attaches sessions to the shared chromium-cdp browser.
+        # Python scripts share the same browser by connecting to CDP :9222
+        # directly. Disabled by default to keep the tool catalog small;
+        # connect at runtime with `/mcps` or declare it in a project config.
+        mcp.servers.playwright = {
           type = "remote";
           url = "http://localhost:8931/mcp";
-          enabled = true;
+          disabled = true;
         };
+
       };
     };
 
     # `verify` — repository check runner (see hm-module.opencode.verify).
     # Checks are declared in each repository under .agents/checks/<name>/run.
     # sqlite3 backs scripts/ocdb (read-only inspection of the opencode DB).
-    home.packages =
-      [ pkgs.sqlite ]
-      ++ optionals cfg.verify.enable [ cfg.verify.package ];
+    home.packages = [ pkgs.sqlite ] ++ optionals cfg.verify.enable [ cfg.verify.package ];
 
     systemd.user.services.chromium-cdp = {
       Unit.Description = "Chromium CDP Server";
@@ -384,6 +430,12 @@ in
           config.lib.file.mkOutOfStoreSymlink "${opencodeSrc}/agents/design.md";
       })
 
+      # lead agent (project lead: plans and delegates, does not do the work)
+      (mkIf cfg.lead-agent.enable {
+        ".config/opencode/agents/lead.md".source =
+          config.lib.file.mkOutOfStoreSymlink "${opencodeSrc}/agents/lead.md";
+      })
+
     ];
 
     # ── Imperative activation scripts ──────────────────────────────────
@@ -444,6 +496,8 @@ in
     # The package.json is written via node (no shell heredoc: indented
     # terminators inside the Nix string silently swallow the rest of the
     # activation script).
+    # Provisions the @playwright/mcp npm package used by
+    # playwright-mcp.service.
     home.activation.opencodeMcp = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
       mkdir -p "$HOME/.local/share/opencode-mcp"
       if [ ! -f "$HOME/.local/share/opencode-mcp/package.json" ]; then

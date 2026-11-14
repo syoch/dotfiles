@@ -19,11 +19,9 @@ import { Plugin } from "@opencode/plugin"
 // tool name to `_` (hyphens become underscores).
 //
 // Cross-session delivery is a direct POST /api/session/<id>/prompt;
-// see skill `global/project-lead` for the procedure.
+// see the `lead` agent definition (agents/lead.md) for the procedure.
 
-import * as agents from "./agents.ts"
 import * as memory from "./memory.ts"
-import * as tasks from "./tasks.ts"
 
 type V1Tool = {
   description: string
@@ -47,8 +45,7 @@ export default Plugin.define({
   async setup(ctx) {
     // V2 Tool.Context carries no directory/worktree, so resolve the session's
     // own location once per session and present the V1 context shape to the
-    // reused execute functions (agents project scope, memory project scope,
-    // and the tasks service-definition lookup all need the project root).
+    // reused execute functions (memory project scope) need the project root.
     const dirs = new Map<string, string>()
     const sessionDir = async (sessionID: string): Promise<string> => {
       const cached = dirs.get(sessionID)
@@ -80,73 +77,6 @@ export default Plugin.define({
       }
 
     const tools: Array<{ name: string; impl: V1Tool; input: Record<string, unknown> }> = [
-      // .agents catalog management (agents_*)
-      { name: "agents_categories", impl: agents.categories as V1Tool, input: object({}) },
-      {
-        name: "agents_list",
-        impl: agents.list as V1Tool,
-        input: object({ category: str("Filter by category (e.g. 'nix') or 'project' for project scope") }),
-      },
-      {
-        name: "agents_add",
-        impl: agents.add as V1Tool,
-        input: object(
-          {
-            category: str("Category: 'project' or an existing user-scope category"),
-            name: str("Skill name (lowercase alphanumeric with single hyphens)"),
-            description: str("Short description; ideally each sentence starting with 'Use when'"),
-            body: str("Markdown body: when to use, procedure, verification, pitfalls"),
-            args: str("Optional usage arguments, e.g. '<file> <out>'"),
-            force: bool("Overwrite an existing skill if true (default false)"),
-          },
-          ["category", "name", "description", "body"],
-        ),
-      },
-      {
-        name: "agents_update",
-        impl: agents.update as V1Tool,
-        input: object(
-          {
-            category: str("Category: 'project' or an existing user-scope category"),
-            name: str("Skill name to update"),
-            description: str("New description (frontmatter)"),
-            body: str("New markdown body"),
-            args: str("New args (frontmatter); empty string clears it"),
-          },
-          ["category", "name"],
-        ),
-      },
-      {
-        name: "agents_rename",
-        impl: agents.rename as V1Tool,
-        input: object(
-          {
-            category: str("Current category: 'project' or a user-scope category"),
-            name: str("Current skill name"),
-            newName: str("New skill name"),
-            newCategory: str("Target category; defaults to current"),
-          },
-          ["category", "name"],
-        ),
-      },
-      {
-        name: "agents_remove",
-        impl: agents.remove as V1Tool,
-        input: object(
-          {
-            category: str("Category: 'project' or a user-scope category"),
-            name: str("Skill name to remove"),
-            force: bool("Must be true to delete"),
-          },
-          ["category", "name", "force"],
-        ),
-      },
-      {
-        name: "agents_show",
-        impl: agents.show as V1Tool,
-        input: object({ category: str("Category"), name: str("Skill name") }, ["category", "name"]),
-      },
-
       // long-term memory (memory_*)
       {
         name: "memory_save",
@@ -156,7 +86,13 @@ export default Plugin.define({
             scope: str("'project' or 'global'"),
             topic: str("Topic name (lowercase alphanumeric, '/' allowed)"),
             content: str("Memory content (markdown)"),
-            mode: str("'save' | 'overwrite' | 'append'"),
+            mode: str("'save' | 'overwrite' | 'replace'"),
+            replaces: {
+              type: "array",
+              items: { type: "string" },
+              description: "replace only: exact heading lines to remove, e.g. ['## 追記 (2026-10-19)']",
+            },
+            all: bool("replace only: allow removing every occurrence of a duplicated heading"),
           },
           ["scope", "topic", "content", "mode"],
         ),
@@ -169,17 +105,23 @@ export default Plugin.define({
       {
         name: "memory_list",
         impl: memory.list as V1Tool,
-        input: object({ scope: str("'project' or 'global'"), prefix: str("Topic prefix filter") }, ["scope"]),
+        input: object(
+          {
+            scope: str("'project' or 'global'"),
+            prefix: str("Namespace or topic prefix (e.g. 'design'). Omit for a namespace summary."),
+          },
+          ["scope"],
+        ),
       },
       {
         name: "memory_find",
         impl: memory.find as V1Tool,
         input: object(
           {
-            scope: str("'project' or 'global'"),
+            scope: str("'project' | 'global' | 'both' (default 'both')"),
             keywords: { type: "array", items: { type: "string" }, description: "Keywords; OR match, case-insensitive" },
           },
-          ["scope", "keywords"],
+          ["keywords"],
         ),
       },
       {
@@ -195,36 +137,6 @@ export default Plugin.define({
         ),
       },
 
-      // tmux-backed background tasks (tasks_*)
-      {
-        name: "tasks_start",
-        impl: tasks.start as V1Tool,
-        input: object(
-          { name: str("Task name"), command: str("Command to execute (omit to use .agents/services/<name>.sh)") },
-          ["name"],
-        ),
-      },
-      {
-        name: "tasks_wait",
-        impl: tasks.wait as V1Tool,
-        input: object({ taskId: str("Task ID"), timeout: num("Timeout in seconds (default 60)") }, ["taskId"]),
-      },
-      {
-        name: "tasks_log",
-        impl: tasks.log as V1Tool,
-        input: object(
-          {
-            taskId: str("Task ID"),
-            tail: num("Return only the last N lines"),
-            offset: num("Skip first N lines"),
-            limit: num("Return at most N lines from offset"),
-          },
-          ["taskId"],
-        ),
-      },
-      { name: "tasks_kill", impl: tasks.kill as V1Tool, input: object({ taskId: str("Task ID") }, ["taskId"]) },
-      { name: "tasks_list", impl: tasks.list as V1Tool, input: object({}) },
-      { name: "tasks_cleanup", impl: tasks.cleanup as V1Tool, input: object({}) },
     ]
 
     await ctx.tool.transform((editor) => {
