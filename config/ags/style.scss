@@ -14,7 +14,7 @@ window.Bar {
     background-color: $bg;
 
     label {
-        margin: 0 8px;
+        margin: 0px 8px;
     }
 
     .Workspaces  {
@@ -34,7 +34,7 @@ window.Bar {
 
         label {
             transition: 200ms;
-            padding: 0 8px;
+            padding: 0px 8px;
             margin: 2px;
             border: 1pt solid transparent;
         }
@@ -50,8 +50,8 @@ window.Bar {
 
         button {
             background: transparent;
-            border-radius: transparent;
-            padding: 0 4px;
+            border-radius: 0px;
+            padding: 0px 4px;
         }
     }
 
@@ -67,8 +67,8 @@ window.Bar {
     }
 
     .Battery label {
-        padding-left: 0;
-        margin-left: 0;
+        padding-left: 0px;
+        margin-left: 0px;
     }
 
     .AudioSlider {
@@ -81,7 +81,7 @@ window.Bar {
         }
 
         & {
-            margin: 0 1em;
+            margin: 0px 1em;
         }
 
         trough {

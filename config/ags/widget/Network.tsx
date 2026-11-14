@@ -26,7 +26,7 @@ function Wifi() {
   const wifi = createBinding(network, "wifi");
 
   const iconName = wifi.as((x) => x.iconName ?? "network-wireless");
-  const ssid = wifi.as((x) => x.ssid ? `SSID: ${x.ssid}` : "No SSID");
+  const ssid = wifi.as((x) => x?.ssid ? `SSID: ${x.ssid}` : "No SSID");
 
   return (
     <box visible={wifi.as(Boolean)} tooltipMarkup={ssid} class="Wifi">

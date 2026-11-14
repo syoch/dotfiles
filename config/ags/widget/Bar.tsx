@@ -13,8 +13,8 @@ import { Network } from "./Network";
 
 function BatteryLevel() {
   const bat = AstalBattery.get_default();
-  const is_present = createBinding(bat, "isPresent");
-  const icon = createBinding(bat, "batteryIconName");
+  if (!bat) return (<box class="Battery"></box>);
+
 
   const percentage = createBinding(bat, "percentage").as((p) => 100 * p);
   const text = createComputed([percentage], (perc) => {
