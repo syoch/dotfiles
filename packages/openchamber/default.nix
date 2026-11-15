@@ -26,7 +26,7 @@ buildNpmPackage rec {
   # build time. postPatch is part of the npmDeps derivation too, so the deps
   # hash and the build see the same lockfile.
   postPatch = ''
-    cp ${./openchamber/package-lock.json} package-lock.json
+    cp ${./package-lock.json} package-lock.json
   '';
 
   npmDepsHash = "sha256-E4gMcz+/t5tBDiuOafkknDs2b/IyhFoIKLXaFN7Kztw=";

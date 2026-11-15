@@ -47,7 +47,7 @@ writeShellApplication {
   text = ''
     # The agent runtime checks drive (opencode) — pinned by Nix, not by PATH.
     export VERIFY_OPENCODE=${lib.getExe opencode2}
-    exec ${lib.getExe bun} ${./verify/verify.ts} "$@"
+    exec ${lib.getExe bun} ${./verify.ts} "$@"
   '';
 
   meta = {

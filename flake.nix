@@ -75,18 +75,10 @@
                 ];
             };
 
-            # opencode 2.x side-by-side package (isolated from nixpkgs `opencode` 1.x).
-            # Tests run inside a dockerTools image; nothing on the host is switched.
-            opencode2 = final.callPackage ./packages/opencode2.nix { };
-
-            # OpenChamber web UI for opencode (published @openchamber/web bundle,
-            # dependency tree pinned by a committed package-lock.json).
-            openchamber = final.callPackage ./packages/openchamber.nix { };
-
-            # `verify` — repository check runner. Checks live in the repository
-            # (`.agents/checks/<name>/run`); results go to
-            # $XDG_DATA_HOME/opencode/verify. See packages/verify.nix.
-            verify = final.callPackage ./packages/verify.nix { };
+            opencode2 = final.callPackage ./packages/opencode2 { };
+            openchamber = final.callPackage ./packages/openchamber { };
+            verify = final.callPackage ./packages/verify { };
+            pipeasio = final.callPackage ./packages/pipeasio { };
 
             # ocdesk's free-fallback plugin for OpenCode V2. The ocdesk HM module
             # still bundles the V1 plugin.ts; V2 plugins use a different API, so
@@ -104,8 +96,6 @@
           })
         ];
       };
-      opencode2 = pkgs.opencode2;
-      openchamber = pkgs.openchamber;
       homeManagerModules = [
         ./modules-hm
         ags.homeManagerModules.default
@@ -160,17 +150,18 @@
         ];
         home-manager-path = home-manager-2511.outPath;
       };
-      packages.x86_64-linux.opencode2 = opencode2;
-      packages.x86_64-linux.openchamber = openchamber;
+      packages.x86_64-linux.opencode2 = pkgs.opencode2;
+      packages.x86_64-linux.openchamber = pkgs.openchamber;
       packages.x86_64-linux.verify = pkgs.verify;
+      packages.x86_64-linux.pipeasio = pkgs.pipeasio;
 
       packages.x86_64-linux.opencode2-docker = pkgs.dockerTools.buildLayeredImage {
         name = "opencode2";
-        tag = opencode2.version;
+        tag = pkgs.opencode2.version;
         contents = pkgs.buildEnv {
           name = "opencode2-root";
           paths = [
-            opencode2
+            pkgs.opencode2
             pkgs.glibc
             pkgs.coreutils
             pkgs.bash
