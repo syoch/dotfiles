@@ -99,9 +99,9 @@ in
 
     openchamber = {
       enable = mkEnableOption ''
-        OpenChamber web UI (packages/openchamber.nix, a buildNpmPackage wrapper
-        around the published @openchamber/web bundle). Runs in external-attach
-        mode against the opencode service instead of starting its own server.
+        OpenChamber web UI (from the upstream openchamber flake, built with
+        bun2nix from its committed bun.lock). Spawns its own pinned opencode-cli
+        using the same config dir as opencode.service.
       '';
 
       package = mkOption {
@@ -170,49 +170,70 @@ in
           package = "@opencode/ai/providers/openai-compatible";
           settings.baseURL = "https://logfare.ai/v1";
 
-          models."deepseek-v4.1-flash-1017".name = "DeepSeek V4.1 Flash 1017";
-          models."deepseek-v4.1-flash-1017".limit.context = 1048576;
+          models."deepseek-v4.1-flash" = {
+            name = "DeepSeek V4.1 Flash (Logfare)";
+            limit.context = 1048576;
+            limit.output = 393216;
+          };
 
-          models."glm-5.3".name = "GLM 5.3";
-          models."glm-5.3".limit.context = 262144;
+          models."qwen4-max" = {
+            name = "Qwen4 Max (Logfare)";
+            limit.context = 1000000;
+            limit.output = 131072;
+          };
+          models."minimax-m3.1-flash" = {
+            name = "MiniMax M3.1 Flash (Logfare)";
+            limit.context = 1048576;
+            limit.output = 524288;
+          };
 
-          models."glm-5.3-flash".name = "GLM 5.3 Flash";
-          models."glm-5.3-flash".limit.context = 1048576;
+          models."gpt-6.2-astra" = {
+            name = "GPT 6.2 Astra (Logfare)";
+            limit.context = 1050000;
+            limit.output = 128000;
+          };
 
-          models."kimi-k2.7-code".name = "Kimi K2.7 Code";
-          models."kimi-k2.7-code".limit.context = 262144;
+          models."gpt-6.2-sol" = {
+            name = "GPT 6.2 Sol (Logfare)";
+            limit.context = 1050000;
+            limit.output = 128000;
+          };
+
+          models."Grok 4.7" = {
+            name = "Grok 4.7 (Logfare)";
+            limit.context = 500000;
+            limit.output = 450000;
+          };
+
+          models."kimi-k3.1-pro" = {
+            name = "Kimi K3.1 Pro (Logfare)";
+            limit.context = 1048576;
+            limit.output = 943718;
+          };
+
+          models."stealth/autistic-parrot" = {
+            name = "Autistic parrot (Logfare)";
+            limit.context = 24576;
+            limit.output = 24576;
+          };
 
           models."auto".modelID = "logfare/auto";
-          models."auto".name = "Auto (logfare)";
+          models."auto".name = "Auto (Logfare)";
           models."auto".limit.context = 1048576;
-
-          models."qwen-3.8-27b".name = "Qwen 3.8 27B";
-          models."qwen-3.8-27b".limit.context = 262144;
-          models."qwen-3.8-27b".variants = [
-            {
-              id = "xhigh";
-              settings.reasoningEffort = "xhigh";
-            }
-            {
-              id = "medium";
-              settings.reasoningEffort = "medium";
-            }
-            {
-              id = "low";
-              settings.reasoningEffort = "low";
-            }
-          ];
         };
 
-        # Playwright MCP runs as playwright-mcp.service (HTTP transport on
-        # :8931) which attaches sessions to the shared chromium-cdp browser.
-        # Python scripts share the same browser by connecting to CDP :9222
-        # directly. Disabled by default to keep the tool catalog small;
-        # connect at runtime with `/mcps` or declare it in a project config.
         mcp.servers.playwright = {
           type = "remote";
           url = "http://localhost:8931/mcp";
           disabled = true;
+        };
+        mcp.servers.ghidra = {
+          type = "remote";
+          url = "http://ghidra.syoch.org:8931/mcp";
+        };
+        mcp.servers.wine = {
+          type = "remote";
+          url = "http://wine.syoch.org:8932/mcp";
         };
 
       };
@@ -364,15 +385,18 @@ in
     systemd.user.services.openchamber = mkIf cfg.openchamber.enable {
       Unit = {
         Description = "OpenChamber web UI for OpenCode";
-        Requires = [ "opencode.service" ];
-        After = [ "opencode.service" ];
+        # OpenChamber spawns its own pinned opencode-cli (bundled in the
+        # upstream package) — no dependency on the standalone opencode.service.
+        After = [ "network.target" ];
       };
       Service = {
-        ExecStart = "${cfg.openchamber.package}/bin/openchamber serve --port ${toString cfg.openchamber.port} --host 127.0.0.1 --foreground";
+        ExecStart = "${cfg.openchamber.package}/bin/openchamber serve --port ${toString cfg.openchamber.port} --foreground";
         Environment = [
-          "OPENCODE_SKIP_START=true"
-          # Must match the opencode service ExecStart above.
-          "OPENCODE_PORT=12000"
+          # Read the same config as opencode.service so the custom V2
+          # plugins/tools (agents-bridge, memory, ghidra/wine MCP) are loaded.
+          "OPENCODE_CONFIG_DIR=%h/.config/opencode"
+          "LANG=C.UTF-8"
+          "NODE_ENV=production"
           "OPENCODE_SERVER_PASSWORD=${cfg.serverPassword}"
         ];
         Restart = "on-failure";

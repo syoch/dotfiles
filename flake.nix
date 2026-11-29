@@ -38,6 +38,11 @@
 
   inputs.vscode-server.url = "github:nix-community/nixos-vscode-server";
 
+  # openchamber: consume upstream's flake (bun2nix-based package + overlay)
+  # instead of hand-packaging the npm tarball. Upstream pins its own nixpkgs
+  # (nixos-unstable) and bun2nix, which is what makes the build reproducible.
+  inputs.openchamber.url = "github:openchamber/openchamber";
+
   outputs =
     {
       nixpkgs,
@@ -51,6 +56,7 @@
       nix-on-droid,
       syoch-infra,
       vscode-server,
+      openchamber,
       ...
     }@inputs:
     let
@@ -65,6 +71,7 @@
             "tetrio-desktop"
           ];
         overlays = [
+          openchamber.overlays.default
           (final: prev: {
             unstable = import nixpkgs-unstable {
               inherit (final) system;
@@ -75,8 +82,10 @@
                 ];
             };
 
-            opencode2 = final.callPackage ./packages/opencode2 { };
-            openchamber = final.callPackage ./packages/openchamber { };
+            # Use the exact OpenCode CLI pinned by the openchamber flake
+            # (v2.4.2), so OpenChamber and the host share one build.
+            opencode2 = openchamber.packages.${final.system}.opencode-cli;
+            # openchamber comes from the upstream flake overlay above
             verify = final.callPackage ./packages/verify { };
             pipeasio = final.callPackage ./packages/pipeasio { };
 
@@ -121,7 +130,23 @@
     in
     {
       nixosConfigurations.sv01 = nixosSystem "sv01" [
+        home-manager.nixosModules.default
+        {
+          home-manager = {
+            useGlobalPkgs = true;
+            useUserPackages = true;
+            extraSpecialArgs = {
+              inherit pkgs;
+              inherit inputs;
+            };
+
+            users.syoch = {
+              imports = homeManagerModules ++ [ ./components/home/sv01-syoch ];
+            };
+          };
+        }
       ];
+
       nixosConfigurations.laptop = nixosSystem "syoch-nix" [
         vscode-server.nixosModules.default
         { services.vscode-server.enable = true; }
@@ -167,8 +192,9 @@
             pkgs.bash
           ];
         };
-        # packages/opencode2.nix patches the bun binary's interpreter to the
-        # store's loader, so nothing has to expose /lib64 here (or anywhere else).
+        # The pinned opencode-cli (from the openchamber flake) uses a bun
+        # binary whose interpreter points at the store loader, so nothing has
+        # to expose /lib64 here (or anywhere else).
         config = {
           Env = [
             "HOME=/tmp"
