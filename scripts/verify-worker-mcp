@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Verify both worker MCP endpoints directly (read-only).
+#
+# Run after `nixos-rebuild switch` and after the containers have started.
+# No sudo needed: the agent-mcp bridge (10.51.0.0/24) is reachable from the
+# host. No gateway — each worker serves FastMCP on its own port.
+set -euo pipefail
+
+GHIDRA="${GHIDRA:-http://ghidra.syoch.org:8931/mcp}"
+WINE="${WINE:-http://wine.syoch.org:8932/mcp}"
+PY=/run/current-system/sw/bin/python3
+
+ok() { printf 'PASS  %s\n' "$*"; }
+fail() { printf 'FAIL  %s\n' "$*" >&2; exit 1; }
+info() { printf 'INFO  %s\n' "$*"; }
+
+check_endpoint() {
+  local name="$1" url="$2" need="$3"
+  echo "=== ${name}: ${url} ==="
+  "$PY" - "$url" "$need" <<'PY'
+import json, sys, urllib.request, urllib.error
+
+url, need_csv = sys.argv[1], sys.argv[2]
+need = set(need_csv.split(","))
+
+
+def post(payload, session=None):
+    data = json.dumps(payload).encode()
+    headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+    if session:
+        headers["Mcp-Session-Id"] = session
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return resp.status, resp.read().decode(), resp.headers.get("Mcp-Session-Id")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode(), None
+
+
+def parse(body):
+    if body.lstrip().startswith("{"):
+        return json.loads(body)
+    for line in body.splitlines():
+        if line.startswith("data:"):
+            return json.loads(line[5:])
+    raise ValueError("unexpected body: " + body[:200])
+
+
+status, body, sid = post({
+    "jsonrpc": "2.0", "id": 1, "method": "initialize",
+    "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+               "clientInfo": {"name": "verify", "version": "1"}},
+})
+if status not in (200, 202):
+    print(f"FAIL  initialize HTTP {status}: {body[:300]}")
+    sys.exit(1)
+info = parse(body)
+print(f"PASS  initialize -> {info.get('result', {}).get('serverInfo', {})} (session={bool(sid)})")
+
+status, body, _ = post({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}, session=sid)
+if status not in (200, 202):
+    print(f"FAIL  tools/list HTTP {status}: {body[:300]}")
+    sys.exit(1)
+tools = [t["name"] for t in parse(body).get("result", {}).get("tools", [])]
+if not need.issubset(tools):
+    print(f"FAIL  tools/list missing {need - set(tools)}; got {tools}")
+    sys.exit(1)
+print(f"PASS  tools/list -> {sorted(tools)}")
+PY
+}
+
+echo '=== 0. name resolution ==='
+for h in ghidra.syoch.org wine.syoch.org; do
+  if getent hosts "$h" >/dev/null 2>&1; then
+    ok "$h -> $(getent hosts "$h" | head -1 | awk '{print $1}')"
+  else
+    fail "$h did not resolve"
+  fi
+done
+
+check_endpoint "ghidra" "$GHIDRA" "open_program,list_functions,decompile,run_script"
+check_endpoint "wine" "$WINE" "provision,run_in_job,clean_job,list_jobs"
+
+echo '=== ALL CHECKS PASSED ==='

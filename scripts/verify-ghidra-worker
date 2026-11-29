@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# ghidra-worker コンテナ内での pyGhidra 動作検証（外側のドライバ）。
+#
+#   sudo ./scripts/verify-ghidra-worker
+#
+# 内側の処理は scripts/ghidra-worker-inner.sh で行う。このファイルは
+# workspaces 経由でコンテナに見える（bind mount RW）ので、クォートの
+# 二重展開に悩まされない。sudo は workspaces への配置にだけ使い、
+# コンテナ内では worker (uid 1000) として実行する。
+set -uo pipefail
+
+CT=ghidra-worker
+REPO=/home/syoch/ghq/github.com/syoch/dotfiles
+SW=/run/current-system/sw/bin
+
+[ "$(id -u)" -eq 0 ] || { echo "run as root (sudo)"; exit 2; }
+machinectl list --no-pager 2>/dev/null | grep -q "^$CT" || {
+  echo "$CT is not running. start it first:"
+  echo "  sudo systemctl start container@$CT"
+  exit 2
+}
+
+echo "=== copying test files into workspaces ==="
+install -m 0755 "$REPO/scripts/ghidra-selftest.py"    /var/lib/ghidra-lab/workspaces/ghidra-selftest.py
+install -m 0755 "$REPO/scripts/ghidra-worker-inner.sh" /var/lib/ghidra-lab/workspaces/ghidra-worker-inner.sh
+
+echo "=== running inside $CT as worker ==="
+systemd-run --machine="$CT" --pipe --quiet --wait --collect \
+  "$SW/su" worker -s "$SW/bash" /workspaces/ghidra-worker-inner.sh
+
+echo "=== host-side view of ghidra-cache ==="
+ls -la /var/lib/ghidra-lab/ghidra-cache | head -10
