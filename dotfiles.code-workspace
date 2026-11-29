@@ -40,7 +40,7 @@
 		"saveAndRun": {
 			"commands": [
 				{
-					"cmd": "[ -f ./run ] && ./run"
+					"cmd": " [ -f ./run ] && ./run"
 				}
 			]
 		},

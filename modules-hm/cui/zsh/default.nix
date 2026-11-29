@@ -86,6 +86,9 @@ in
           . $HOME/.nix-profile/etc/profile.d/nix.sh
         fi
 
+        # ~/.local/bin (uv/pipx tools and standalone binaries, e.g. treg)
+        export PATH="$HOME/.local/bin:$PATH"
+
         # . "$HOME/.cargo/env"
       '';
     };
