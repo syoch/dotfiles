@@ -9,6 +9,7 @@
     ./de.nix
     ./wifi.nix
     ./vm-lab.nix
+    ./ghidra-lab.nix
     ./cloudflared.nix
     ./nnctrobo.nix
     ./portal-device-agent.nix
@@ -27,6 +28,7 @@
   os-mod.bluetooth.enable = true;
   os-mod.libvirtd.enable = true;
   os-mod.tailscale.enable = true;
+  os-mod.ghidra-lab.enable = true;
 
   programs.vim.enable = true;
   programs.htop.enable = true;
@@ -149,7 +151,6 @@
 
   networking.hosts = {
     "127.0.0.1" = [
-      "z-procon-main.syoch.org"
       "opencode.syoch.org"
       "code.syoch.org"
       "vnc.syoch.org"
@@ -179,6 +180,7 @@
     access_log /var/log/nginx/access.log main;
 
   '';
+  networking.firewall.trustedInterfaces = ["agent-mcp"];
 
   sops.secrets."acme-env" = {
     owner = "root";
@@ -194,11 +196,7 @@
   };
   servers.hosts.opencode = {
     ssl = "dns-01";
-    upstream = "http://localhost:12002";
-  };
-  servers.hosts."z-procon-main" = {
-    ssl = "dns-01";
-    upstream = "http://localhost:10002";
+    upstream = "http://127.0.0.1:12002";
   };
   environment.systemPackages = with pkgs; [
     wget
@@ -224,5 +222,23 @@
     tetrio-desktop
     techmino
     ntfs3g
+    tcpdump
+    dnsutils
+    lsof
   ];
+
+  services.avahi = {
+  enable = true;
+  nssmdns4 = true;
+  openFirewall = true;
+};
+
+services.printing = {
+  enable = true;
+  drivers = with pkgs; [
+    cups-filters
+    cups-browsed
+  ];
+};
+
 }

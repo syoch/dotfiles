@@ -141,6 +141,10 @@
     neovim
     wget
     podman
+
+    git
+    git-lfs
+    jq
   ];
 
   fonts.packages = with pkgs; [
