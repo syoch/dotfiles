@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+
+import json
+import sys
+
+if len(sys.argv) < 2:
+    print("Usage: parse_logfare_log <logfare_json_file>")
+    sys.exit(1)
+
+FILE = sys.argv[1]
+
+with open(FILE, "r") as f:
+    data = json.load(f)
+
+print("$.account", data["account"].keys())
+print("$.developer_apps", data["developer_apps"])
+print("$.connections", data["connections"])
+print("$.api_keys[0].id", data["api_keys"][0]["id"])
+print("$.api_keys[0].name", data["api_keys"][0]["name"])
+print("$.api_keys[0].prefix", data["api_keys"][0]["prefix"])
+print("$.api_keys[0].app", data["api_keys"][0]["app"])
+print("$.api_keys[0].created_at", data["api_keys"][0]["created_at"])
+print("$.api_keys[0].last_used_at", data["api_keys"][0]["last_used_at"])
+print("$.api_keys[0].revoked_at", data["api_keys"][0]["revoked_at"])
+print("$.request_logs.length", len(data["request_logs"]))
+print("$.request_logs[0].timestamp", data["request_logs"][0]["timestamp"])
+print("$.request_logs[0].model_requested", data["request_logs"][0]["model_requested"])
+print("$.request_logs[0].endpoint", data["request_logs"][0]["endpoint"])
+print("$.request_logs[0].is_streaming", data["request_logs"][0]["is_streaming"])
+print("$.request_logs[0].prompt_tokens", data["request_logs"][0]["prompt_tokens"])
+print(
+    "$.request_logs[0].completion_tokens", data["request_logs"][0]["completion_tokens"]
+)
+print("$.request_logs[0].status_code", data["request_logs"][0]["status_code"])
+print(
+    "$.request_logs[0].eval_eligible_at_request",
+    data["request_logs"][0]["eval_eligible_at_request"],
+)
+print(
+    "$.request_logs[0].training_eligible_at_request",
+    data["request_logs"][0]["training_eligible_at_request"],
+)
+print(
+    "$.request_logs[0].data_sale_eligible_at_request",
+    data["request_logs"][0]["data_sale_eligible_at_request"],
+)
+print("$.dsar_history[0].request_type", data["dsar_history"][0]["request_type"])
+print("$.dsar_history[0].requested_at", data["dsar_history"][0]["requested_at"])
+print("$.dsar_history[0].fulfilled_at", data["dsar_history"][0]["fulfilled_at"])
+print("$.dsar_history[0].notes", data["dsar_history"][0]["notes"])
+print("$.note", data["note"])

@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Scan every text-bearing part of a .pptx (all XML, charts, embeddings) for
+mojibake signatures and mixed-script intrusions.
+
+Deeper than scripts/check-cjk: it opens the zip, walks every .xml/.rels part,
+strips tags and looks at character data only, then flags
+
+  * characters from ranges that never belong in a Japanese deck
+    (latin-1 supplement, cyrillic, greek, hangul, ...)
+  * the classic ideographic mojibake set (縺譁蜊…)
+  * Japanese and Latin glued together without a separator (a common
+    write-corruption signature)
+
+  scripts/check-pptx-cjk DECK.pptx
+"""
+import re
+import sys
+import zipfile
+
+if len(sys.argv) < 2:
+    print(__doc__.strip().splitlines()[-1])
+    sys.exit(2)
+
+PPTX = sys.argv[1]
+BAD_RANGES = [
+    (0x0080, 0x024F, "latin-1-ext"),
+    (0x0370, 0x03FF, "greek"),
+    (0x0400, 0x04FF, "cyrillic"),
+    (0x0590, 0x05FF, "hebrew"),
+    (0x0600, 0x06FF, "arabic"),
+    (0x0900, 0x097F, "devanagari"),
+    (0x0E00, 0x0E7F, "thai"),
+    (0xAC00, 0xD7AF, "hangul"),
+    (0xFFFD, 0xFFFD, "replacement"),
+]
+ALLOW = {0x00D7, 0x00F7, 0x00B1, 0x00D0, 0x03BB, 0x03C0, 0x03B1, 0x03B2, 0x03BC}
+MOJI = set("縺譁蜊逕髫蜷鎬飴譫")
+
+
+def bad_chars(s):
+    out = []
+    for c in s:
+        cp = ord(c)
+        if cp in ALLOW:
+            continue
+        for lo, hi, nm in BAD_RANGES:
+            if lo <= cp <= hi:
+                out.append((c, nm))
+                break
+    return out
+
+
+def main():
+    zf = zipfile.ZipFile(PPTX)
+    print(f"parts: {len(zf.namelist())}")
+    flagged = 0
+    for name in zf.namelist():
+        if not (name.endswith(".xml") or name.endswith(".rels")):
+            continue
+        raw = zf.read(name).decode("utf-8", "replace")
+        # strip tags so we only look at character data
+        text = re.sub(r"<[^>]*>", "\x00", raw)
+        chunks = [c for c in text.split("\x00") if c.strip()]
+        for ch in chunks:
+            bc = bad_chars(ch)
+            moji = MOJI & set(ch)
+            glue = re.search(
+                r"[ぁ-んァ-ヶ一-龥][A-Za-z]{3,}|[A-Za-z]{3,}[ぁ-んァ-ヶ一-龥]", ch
+            )
+            if bc or moji or glue:
+                flagged += 1
+                print(f"\n[{name}]")
+                print(f"  {ch.strip()[:160]!r}")
+                if bc:
+                    print(f"  bad: {[(c, n, hex(ord(c))) for c, n in bc[:6]]}")
+                if moji:
+                    print(f"  mojibake-ideo: {''.join(sorted(moji))}")
+                if glue:
+                    print(f"  glued: {glue.group(0)!r}")
+    print(f"\nflagged chunks: {flagged}")
+
+
+if __name__ == "__main__":
+    main()

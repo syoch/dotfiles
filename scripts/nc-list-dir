@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# List children of a NextCloud home-storage folder (path prefix), newest first.
+#
+# Runs ON sv01; secrets stay on the host.
+#
+#   ssh sv01 scripts/nc-list-dir <path-prefix>
+set -euo pipefail
+
+PREFIX="${1:?usage: nc-list-dir <path-prefix>}"
+CFG=/var/lib/nextcloud/config/config.php
+
+DBNAME="$(sudo -n grep -oP "'dbname'\s*=>\s*'\K[^']+" "$CFG" | head -1)"
+
+sudo -n -u postgres psql -d "$DBNAME" -tAF'|' -c "
+SELECT fc.fileid,
+       to_char(to_timestamp(fc.mtime), 'YYYY-MM-DD HH24:MI') AS mtime,
+       fc.size,
+       fc.mimetype,
+       fc.path
+FROM oc_filecache fc
+JOIN oc_storages st ON fc.storage = st.numeric_id
+WHERE st.id = 'home::syoch'
+  AND fc.path LIKE '${PREFIX}%'
+ORDER BY fc.mtime DESC
+LIMIT 40;
+"

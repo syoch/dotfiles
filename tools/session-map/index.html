@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tmp attribution — sessions × files</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --panel2: #1e222b; --fg: #e6e9ef; --muted: #8b94a7;
+    --line: #2a2f3a; --accent: #5aa9ff; --created: #4ade80; --referenced: #fbbf24; --observed: #94a3b8;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg:#f6f7f9; --panel:#fff; --panel2:#f0f2f5; --fg:#15181d; --muted:#5b6472;
+            --line:#e2e5ea; --accent:#1668d6; --observed:#7c8798; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg);
+         font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding: 18px 22px 8px; display:flex; flex-wrap:wrap; gap:12px; align-items:baseline; }
+  h1 { font-size: 17px; margin:0; font-weight:600; }
+  .meta { color:var(--muted); font-size:12px; }
+  .grow { flex:1 1 auto; }
+  .drop { border:1px dashed var(--line); border-radius:10px; padding:10px 14px; color:var(--muted);
+          cursor:pointer; font-size:12px; }
+  .drop.hover { border-color:var(--accent); color:var(--accent); }
+  .drop input { display:none; }
+  main { padding: 6px 22px 40px; }
+  .cards { display:flex; flex-wrap:wrap; gap:10px; margin: 6px 0 14px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:10px 14px; min-width:130px; }
+  .card b { display:block; font-size:20px; font-weight:650; }
+  .card span { color:var(--muted); font-size:12px; }
+  nav { display:flex; gap:6px; margin: 4px 0 12px; }
+  nav button { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:8px;
+               padding:7px 12px; cursor:pointer; font-size:13px; }
+  nav button.on { border-color:var(--accent); color:var(--accent); }
+  .bar { display:flex; gap:8px; align-items:center; margin:2px 0; font-size:12px; }
+  .bar .lbl { width: 190px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); }
+  .bar .track { flex:1; background:var(--panel2); border-radius:4px; height:14px; overflow:hidden; display:flex; }
+  .bar .seg { height:100%; }
+  .bar .val { width: 110px; text-align:right; color:var(--muted); font-variant-numeric: tabular-nums; }
+  .seg.created { background: var(--created); }
+  .seg.referenced { background: var(--referenced); }
+  .seg.observed { background: var(--observed); }
+  table { width:100%; border-collapse: collapse; background:var(--panel); border:1px solid var(--line);
+          border-radius:10px; overflow:hidden; }
+  th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { position:sticky; top:0; background:var(--panel); color:var(--muted); font-weight:600;
+       font-size:12px; cursor:pointer; user-select:none; white-space:nowrap; }
+  th.num, td.num { text-align:right; font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom:0; }
+  tr.click { cursor:pointer; }
+  tr.click:hover td { background: var(--panel2); }
+  td.name { font-family: ui-monospace, SFMono-Regular, monospace; font-size:12.5px; word-break:break-all; }
+  .tag { display:inline-block; border-radius:999px; padding:1px 8px; font-size:11px;
+         border:1px solid var(--line); color:var(--muted); margin-right:4px; }
+  .tag.created { color:var(--created); border-color:color-mix(in srgb, var(--created) 45%, var(--line)); }
+  .tag.referenced { color:var(--referenced); border-color:color-mix(in srgb, var(--referenced) 45%, var(--line)); }
+  .tag.observed { color:var(--observed); }
+  .muted { color:var(--muted); }
+  .filters { display:flex; flex-wrap:wrap; gap:8px; margin: 0 0 10px; align-items:center; }
+  input[type=search], select { background:var(--panel); color:var(--fg); border:1px solid var(--line);
+        border-radius:8px; padding:7px 10px; font-size:13px; }
+  input[type=search] { min-width: 260px; }
+  .empty { color:var(--muted); padding:16px; }
+  .chip { background:var(--panel); border:1px solid var(--line); border-radius:999px; padding:3px 10px; font-size:12px; }
+  h2 { font-size:14px; font-weight:600; margin:18px 0 6px; color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>tmp/opencode — sessions × files</h1>
+  <span class="meta" id="meta"></span>
+  <span class="grow"></span>
+  <label class="drop" id="drop">JSON をここにドロップ / 選択（data.json があれば自動読込）
+    <input type="file" id="file" accept=".json,application/json">
+  </label>
+</header>
+<main>
+  <div class="cards" id="cards"></div>
+  <nav>
+    <button data-view="projects" class="on">Projects</button>
+    <button data-view="sessions">Sessions</button>
+    <button data-view="entries">Entries</button>
+  </nav>
+  <div id="view"></div>
+</main>
+<script>
+const state = {
+  data: null, view: "projects",
+  sort: { projects: ["files", -1], sessions: ["files", -1], entries: ["bytes", -1] },
+  filter: { q: "", project: "", relation: "", kind: "" },
+};
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const fmtBytes = (n) => {
+  if (!n) return "0";
+  const u = ["B", "KiB", "MiB", "GiB", "TiB"]; let i = 0; let v = n;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return `${v.toFixed(v >= 100 || i === 0 ? 0 : 1)} ${u[i]}`;
+};
+const fmtTime = (s) => (s ? s.replace("T", " ").slice(0, 16) : "");
+const short = (id) => (id || "").slice(-8);
+const projOf = (sid) => (state.data?.sessions?.[sid]?.project ?? "?");
+const titleOf = (sid) => (state.data?.sessions?.[sid]?.title ?? "");
+
+function load(json) {
+  state.data = json;
+  state.filter = { q: "", project: "", relation: "", kind: "" };
+  const { counts = {}, generated_at, prefix } = json;
+  $("#meta").textContent = `${prefix ?? ""} · ${generated_at ?? ""} · ${counts.entries ?? 0} entries / ${counts.sessions ?? 0} sessions · ${fmtBytes(totalBytes())}`;
+  render();
+}
+
+function totalBytes() { return (state.data?.entries ?? []).reduce((a, e) => a + (e.bytes || 0), 0); }
+
+/* ---- aggregation ------------------------------------------------------- */
+function relationsOf(e) {
+  return {
+    created: e.created_by ?? [],
+    referenced: e.referenced_by ?? [],
+    observed: e.observed_in_listing ?? [],
+  };
+}
+function touchedSessions(e) {
+  const r = relationsOf(e);
+  const seen = new Map();
+  for (const [rel, sids] of Object.entries(r)) for (const s of sids) if (!seen.has(s)) seen.set(s, rel);
+  return seen;
+}
+function projectRows() {
+  const m = new Map();
+  const get = (p) => {
+    if (!m.has(p)) m.set(p, { project: p, files: 0, created: 0, referenced: 0, observed: 0, bytes: 0, sessions: new Set() });
+    return m.get(p);
+  };
+  for (const e of state.data.entries) {
+    const rel = relationsOf(e);
+    const projs = new Set();
+    for (const [kind, sids] of Object.entries(rel)) for (const s of sids) {
+      const p = projOf(s); projs.add(p); get(p).sessions.add(s);
+    }
+    for (const p of projs) {
+      const row = get(p);
+      row.files += 1; row.bytes += e.bytes || 0;
+      // strongest relation this project has on the entry
+      const hit = (k) => rel[k].some((s) => projOf(s) === p);
+      if (hit("created")) row.created += 1;
+      else if (hit("referenced")) row.referenced += 1;
+      else if (hit("observed")) row.observed += 1;
+    }
+  }
+  return [...m.values()].map((r) => ({ ...r, sessions: r.sessions.size }));
+}
+function sessionRows() {
+  const m = new Map();
+  const get = (s) => {
+    if (!m.has(s)) m.set(s, { sid: s, title: titleOf(s), project: projOf(s), files: 0, created: 0, referenced: 0, observed: 0, bytes: 0 });
+    return m.get(s);
+  };
+  for (const e of state.data.entries) {
+    const rel = relationsOf(e);
+    const seen = touchedSessions(e);
+    for (const [s, kind] of seen) {
+      const row = get(s);
+      row.files += 1; row.bytes += e.bytes || 0;
+      if (rel.created.includes(s)) row.created += 1;
+      else if (rel.referenced.includes(s)) row.referenced += 1;
+      else row.observed += 1;
+    }
+  }
+  return [...m.values()];
+}
+function entryRows() {
+  const f = state.filter;
+  const q = f.q.trim().toLowerCase();
+  return state.data.entries.filter((e) => {
+    if (f.kind && e.kind !== f.kind) return false;
+    if (f.project && !(e.projects ?? []).includes(f.project)) return false;
+    if (f.relation) {
+      const r = relationsOf(e);
+      if (!("" + f.relation).length || !(r[f.relation]?.length)) return false;
+    }
+    if (!q) return true;
+    const hay = [e.name, e.kind, ...(e.projects ?? []),
+      ...(e.created_by ?? []), ...(e.referenced_by ?? []), ...(e.observed_in_listing ?? []),
+      ...(e.created_by ?? []).map(titleOf), ...(e.referenced_by ?? []).map(titleOf)]
+      .join(" ").toLowerCase();
+    return hay.includes(q);
+  });
+}
+
+/* ---- rendering --------------------------------------------------------- */
+function bars(rows, key, max, label, split) {
+  const n = max || Math.max(1, ...rows.map((r) => r[key] || 0));
+  return rows.map((r) => {
+    if (split) {
+      const seg = (cls, v) => v ? `<div class="seg ${cls}" style="width:${(v / n) * 100}%"></div>` : "";
+      return `<div class="bar"><div class="lbl">${esc(label(r))}</div>
+        <div class="track">${seg("created", r.created)}${seg("referenced", r.referenced)}${seg("observed", r.observed)}</div>
+        <div class="val">${r[key]}</div></div>`;
+    }
+    return `<div class="bar"><div class="lbl">${esc(label(r))}</div>
+      <div class="track"><div class="seg created" style="width:${((r[key] || 0) / n) * 100}%"></div></div>
+      <div class="val">${fmtBytes(r[key] || 0)}</div></div>`;
+  }).join("");
+}
+
+function sortRows(rows, key, dir) {
+  return [...rows].sort((a, b) => {
+    const va = a[key], vb = b[key];
+    const cmp = typeof va === "number" && typeof vb === "number" ? va - vb : String(va ?? "").localeCompare(String(vb ?? ""));
+    return cmp * dir;
+  });
+}
+function th(label, key, view, cls = "") {
+  const [k, d] = state.sort[view];
+  const arrow = k === key ? (d < 0 ? " ▼" : " ▲") : "";
+  return `<th data-key="${key}" class="${cls}">${esc(label)}${arrow}</th>`;
+}
+function setSort(view, key) {
+  const [k, d] = state.sort[view];
+  state.sort[view] = k === key ? [key, -d] : [key, -1];
+  render();
+}
+
+function renderProjects() {
+  const rows = sortRows(projectRows(), ...state.sort.projects);
+  const maxFiles = Math.max(1, ...rows.map((r) => r.files));
+  const top = rows.slice(0, 12);
+  return `
+    <h2>プロジェクト別（ファイル数・内訳は最強の関係で 1 件ずつ）</h2>
+    ${bars(top, "files", maxFiles, (r) => `${r.project} (${r.sessions} sessions)`, true)}
+    <div class="cards" style="margin-top:10px">
+      ${["created", "referenced", "observed"].map((k) => `<span class="chip"><span class="tag ${k}">${k}</span> で色分け</span>`).join("")}
+    </div>
+    <table><thead><tr>
+      ${th("project", "project", "projects")}
+      ${th("files", "files", "projects", "num")}
+      ${th("created", "created", "projects", "num")}
+      ${th("referenced", "referenced", "projects", "num")}
+      ${th("observed", "observed", "projects", "num")}
+      ${th("sessions", "sessions", "projects", "num")}
+      ${th("bytes", "bytes", "projects", "num")}
+    </tr></thead><tbody>
+      ${rows.map((r) => `<tr class="click" data-project="${esc(r.project)}">
+        <td>${esc(r.project)}</td>
+        <td class="num">${r.files}</td><td class="num">${r.created}</td>
+        <td class="num">${r.referenced}</td><td class="num">${r.observed}</td>
+        <td class="num">${r.sessions}</td><td class="num">${fmtBytes(r.bytes)}</td></tr>`).join("")}
+    </tbody></table>`;
+}
+
+function renderSessions() {
+  const rows = sortRows(sessionRows(), ...state.sort.sessions);
+  const maxFiles = Math.max(1, ...rows.map((r) => r.files));
+  const top = rows.slice(0, 15);
+  return `
+    <h2>セッション別（ファイル数）</h2>
+    ${bars(top, "files", maxFiles, (r) => `${short(r.sid)} ${r.title || r.project}`, true)}
+    <table><thead><tr>
+      ${th("session", "sid", "sessions")}
+      ${th("project", "project", "sessions")}
+      ${th("files", "files", "sessions", "num")}
+      ${th("created", "created", "sessions", "num")}
+      ${th("referenced", "referenced", "sessions", "num")}
+      ${th("observed", "observed", "sessions", "num")}
+      ${th("bytes", "bytes", "sessions", "num")}
+    </tr></thead><tbody>
+      ${rows.map((r) => `<tr class="click" data-session="${esc(r.sid)}">
+        <td class="name">${esc(short(r.sid))} <span class="muted">${esc(r.title)}</span></td>
+        <td>${esc(r.project)}</td>
+        <td class="num">${r.files}</td><td class="num">${r.created}</td>
+        <td class="num">${r.referenced}</td><td class="num">${r.observed}</td>
+        <td class="num">${fmtBytes(r.bytes)}</td></tr>`).join("")}
+    </tbody></table>`;
+}
+
+function renderEntries() {
+  const f = state.filter;
+  const rows = sortRows(entryRows(), ...state.sort.entries);
+  const projects = [...new Set((state.data.entries ?? []).flatMap((e) => e.projects ?? []))].sort();
+  return `
+    <div class="filters">
+      <input type="search" id="q" placeholder="name / title / session id / project で絞る" value="${esc(f.q)}">
+      <select id="fproj"><option value="">すべての project</option>
+        ${projects.map((p) => `<option ${p === f.project ? "selected" : ""}>${esc(p)}</option>`).join("")}</select>
+      <select id="frel"><option value="">すべての関係</option>
+        ${["created", "referenced", "observed"].map((k) => `<option value="${k}" ${k === f.relation ? "selected" : ""}>${k}</option>`).join("")}</select>
+      <select id="fkind"><option value="">file + dir</option>
+        ${["file", "dir"].map((k) => `<option value="${k}" ${k === f.kind ? "selected" : ""}>${k}</option>`).join("")}</select>
+      <span class="chip">${rows.length} 件 / ${fmtBytes(rows.reduce((a, e) => a + (e.bytes || 0), 0))}</span>
+      ${f.project || f.relation || f.q || f.kind ? `<button id="clear" class="chip">解除</button>` : ""}
+    </div>
+    <table><thead><tr>
+      ${th("name", "name", "entries")}
+      ${th("kind", "kind", "entries")}
+      ${th("bytes", "bytes", "entries", "num")}
+      ${th("mtime", "mtime", "entries")}
+      ${th("projects", "projects", "entries")}
+      <th>relations</th>
+    </tr></thead><tbody>
+      ${rows.slice(0, 400).map((e) => {
+        const r = relationsOf(e);
+        const tags = ["created", "referenced", "observed"].filter((k) => r[k].length)
+          .map((k) => `<span class="tag ${k}" title="${esc(r[k].map((s) => `${s} ${titleOf(s)}`).join("\n"))}">${k} ${r[k].length}</span>`).join("");
+        return `<tr>
+          <td class="name">${esc(e.name)}</td>
+          <td class="muted">${esc(e.kind)}</td>
+          <td class="num">${fmtBytes(e.bytes)}</td>
+          <td class="muted">${esc(fmtTime(e.mtime))}</td>
+          <td>${(e.projects ?? []).map((p) => `<span class="tag">${esc(p)}</span>`).join("") || '<span class="muted">—</span>'}</td>
+          <td>${tags || '<span class="muted">unattributed</span>'}</td></tr>`;
+      }).join("")}
+    </tbody></table>
+    ${rows.length > 400 ? `<p class="muted">上位 400 件を表示（絞り込みで減らせます）</p>` : ""}`;
+}
+
+function render() {
+  if (!state.data) return;
+  const c = state.data.counts ?? {};
+  $("#cards").innerHTML = [
+    ["entries", c.entries], ["sessions", c.sessions],
+    ["created", c.created_somewhere], ["referenced", c.referenced_only],
+    ["observed-only", c.observed_only], ["unattributed", c.unattributed],
+    ["total size", fmtBytes(totalBytes())],
+  ].map(([k, v]) => `<div class="card"><b>${esc(v ?? 0)}</b><span>${esc(k)}</span></div>`).join("");
+
+  $("#view").innerHTML = state.view === "projects" ? renderProjects()
+    : state.view === "sessions" ? renderSessions() : renderEntries();
+
+  document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === state.view));
+  document.querySelectorAll("th[data-key]").forEach((h) => h.onclick = () => setSort(state.view, h.dataset.key));
+  document.querySelectorAll("tr[data-project]").forEach((tr) => tr.onclick = () => {
+    state.filter = { q: "", project: tr.dataset.project, relation: "", kind: "" };
+    state.view = "entries"; render();
+  });
+  document.querySelectorAll("tr[data-session]").forEach((tr) => tr.onclick = () => {
+    state.filter = { q: short(tr.dataset.session), project: "", relation: "", kind: "" };
+    state.view = "entries"; render();
+  });
+  const q = $("#q");
+  if (q) q.oninput = () => { state.filter.q = q.value; const p = q.selectionStart; render(); const n = $("#q"); n.focus(); n.setSelectionRange(p, p); };
+  const fp = $("#fproj"); if (fp) fp.onchange = () => { state.filter.project = fp.value; render(); };
+  const fr = $("#frel"); if (fr) fr.onchange = () => { state.filter.relation = fr.value; render(); };
+  const fk = $("#fkind"); if (fk) fk.onchange = () => { state.filter.kind = fk.value; render(); };
+  const cl = $("#clear"); if (cl) cl.onclick = () => { state.filter = { q: "", project: "", relation: "", kind: "" }; render(); };
+}
+
+document.querySelectorAll("nav button").forEach((b) => b.onclick = () => { state.view = b.dataset.view; render(); });
+
+/* ---- data loading ------------------------------------------------------ */
+async function tryAuto() {
+  try {
+    const res = await fetch("data.json", { cache: "no-store" });
+    if (!res.ok) throw new Error(res.status);
+    load(await res.json());
+  } catch { /* opened from file:// or no data.json: wait for a drop */ }
+}
+function readFile(file) {
+  const r = new FileReader();
+  r.onload = () => { try { load(JSON.parse(r.result)); } catch (e) { alert("JSON として読めません: " + e.message); } };
+  r.readAsText(file);
+}
+const drop = $("#drop");
+$("#file").onchange = (e) => e.target.files?.[0] && readFile(e.target.files[0]);
+["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("hover"); }));
+["dragleave", "drop"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove("hover"); }));
+drop.addEventListener("drop", (e) => { const f = e.dataTransfer?.files?.[0]; if (f) readFile(f); });
+tryAuto();
+</script>
+</body>
+</html>

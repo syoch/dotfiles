@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""Flag suspicious characters in text files (mojibake / wrong-script intrusions).
+
+Allows ASCII, kana, CJK ideographs, CJK punctuation, fullwidth forms and a few
+typographic characters. Anything else is reported with line/column and its
+Unicode name, which is how a corrupted write is usually spotted.
+
+  scripts/check-cjk FILE...
+
+Exit status is 1 when anything suspicious was found, so it composes in checks.
+"""
+import sys
+import unicodedata
+
+bad_total = 0
+for path in sys.argv[1:]:
+    try:
+        lines = open(path, encoding="utf-8").read().split("\n")
+    except FileNotFoundError:
+        print(f"{path}: MISSING")
+        bad_total += 1
+        continue
+    bad = []
+    for ln, line in enumerate(lines, 1):
+        for i, ch in enumerate(line):
+            o = ord(ch)
+            ok = (
+                o < 128
+                or 0x3040 <= o <= 0x30FF
+                or 0x4E00 <= o <= 0x9FFF
+                or 0x3000 <= o <= 0x303F
+                or 0xFF00 <= o <= 0xFFEF
+                or o in (0xB7, 0xA7, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2026)
+            )
+            if not ok:
+                bad.append((ln, i, ch, hex(o), unicodedata.name(ch, "?")))
+    if bad:
+        print(f"{path}: {len(bad)} suspicious")
+        for b in bad[:20]:
+            print(f"   line {b[0]} col {b[1]}: {b[2]!r} {b[3]} {b[4]}")
+        bad_total += len(bad)
+    else:
+        print(f"{path}: clean")
+sys.exit(1 if bad_total else 0)
