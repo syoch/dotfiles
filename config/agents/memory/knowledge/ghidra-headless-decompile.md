@@ -1,5 +1,8 @@
 # Ghidra headless デコンパイル（この環境の動作レシピ）
 
+## TL;DR
+Ghidra のデコンパイルは ghidra-mcp バックエンド（8080）に依存せず、**pyghidra headless CLI** を使う。プロジェクトは初回だけ解析し、以降は `--skip-analysis` で再インポートを高速化する。
+
 ## 状況
 - ghidra-mcp プロキシ（127.0.0.1:8932）は動いていても **Ghidra バックエンド（8080）が
   down になっていることが多い**。そこに待たない。

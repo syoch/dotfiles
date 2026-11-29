@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Build index.json / index.md for a project's session archive.
+
+Preferred input is `<archive>/.index.part.jsonl`, one JSON object per archived
+session (written by the archive step). When that file is absent (archives made
+before the step existed), the gz files themselves are scanned: each one is parsed
+to recover the session id, message count and size, and `parent` is filled from
+the opencode DB.
+
+  scripts/build-index [PROJECT_ROOT]
+
+PROJECT_ROOT defaults to the current directory; the archive is
+<PROJECT_ROOT>/.agents/session-archive. OPENCODE_DB overrides the DB path.
+
+Note: the opencode CLI has no `db` subcommand, so the DB is read directly with
+sqlite3 (read-only). The exporter's message objects are flat
+(`{id, time, text, type}`); the session id lives in `info.id`.
+"""
+import datetime
+import glob
+import gzip
+import json
+import os
+import sqlite3
+import sys
+
+root = sys.argv[1] if len(sys.argv) > 1 else os.getcwd()
+arch = os.path.join(root, ".agents", "session-archive")
+parts = os.path.join(arch, ".index.part.jsonl")
+db = os.environ.get("OPENCODE_DB", os.path.expanduser("~/.local/share/opencode/opencode.db"))
+
+if not os.path.isdir(arch):
+    sys.exit(f"no archive directory at {arch}")
+
+con = sqlite3.connect("file:%s?mode=ro" % db, uri=True)
+
+
+def parent_of(sid):
+    row = con.execute("SELECT parent_id FROM session WHERE id = ?", (sid,)).fetchone()
+    return (row[0] or "") if row else ""
+
+
+def created_of(sid, fallback):
+    row = con.execute("SELECT time_created FROM session WHERE id = ?", (sid,)).fetchone()
+    if not row or not row[0]:
+        return fallback
+    return datetime.datetime.fromtimestamp(row[0] / 1000).isoformat(timespec="seconds")
+
+
+entries = []
+if os.path.exists(parts):
+    with open(parts, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            e = json.loads(line)
+            e["parent"] = parent_of(e["id"])
+            e["created"] = created_of(e["id"], e.get("created", ""))
+            entries.append(e)
+else:
+    # No part file: rebuild from the archived files themselves.
+    for path in sorted(glob.glob(os.path.join(arch, "*.json.gz"))):
+        with gzip.open(path, "rb") as f:
+            raw = f.read()
+        try:
+            d = json.loads(raw)
+        except Exception as exc:
+            print(f"skip {os.path.basename(path)}: {exc}", file=sys.stderr)
+            continue
+        sid = (d.get("info") or {}).get("id") or ""
+        msgs = d.get("messages") or []
+        entries.append({
+            "file": os.path.basename(path),
+            "id": sid,
+            "parent": parent_of(sid),
+            "title": (d.get("info") or {}).get("title") or "",
+            "created": created_of(sid, datetime.datetime.fromtimestamp(os.path.getmtime(path)).isoformat(timespec="seconds")),
+            "messages": len(msgs),
+            "bytes_gz": os.path.getsize(path),
+            "bytes_raw": len(raw),
+        })
+
+entries.sort(key=lambda e: e["created"])
+with open(os.path.join(arch, "index.json"), "w", encoding="utf-8") as f:
+    json.dump(entries, f, ensure_ascii=False, indent=2)
+
+total_msgs = sum(e["messages"] for e in entries)
+total_gz = sum(e["bytes_gz"] for e in entries)
+total_raw = sum(e["bytes_raw"] for e in entries)
+
+lines = [
+    f"# Sessions Archive — {os.path.basename(os.path.abspath(root))}",
+    "",
+    f"- Archived: {datetime.datetime.now().strftime('%Y-%m-%d %H:%M')} JST",
+    f"- Sessions: {len(entries)}",
+    f"- Messages: {total_msgs}",
+    f"- Size: {total_gz / 1048576:.1f} MiB gz / {total_raw / 1048576:.1f} MiB raw",
+    "",
+    "Restore: `zcat <file>.json.gz | opencode session import -`",
+    "",
+    "| file | id | parent | created | msgs | gz |",
+    "|------|----|--------|---------|-----:|----|",
+]
+for e in entries:
+    pid = e["parent"][-8:] if e["parent"] else "-"
+    lines.append(
+        f"| {e['file']} | {e['id'][-8:]} | {pid} | {e['created']} | {e['messages']} | {e['bytes_gz']} |"
+    )
+with open(os.path.join(arch, "index.md"), "w", encoding="utf-8") as f:
+    f.write("\n".join(lines) + "\n")
+
+print(f"entries: {len(entries)}  messages: {total_msgs}")
+print(f"total_gz: {total_gz}  total_raw: {total_raw}")

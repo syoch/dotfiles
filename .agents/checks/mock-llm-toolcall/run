@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The mock provider can script a *tool call*, and the tool really runs: the
 # second request (the one carrying the tool result) proves it. This is the
-# machinery the E2E scenario (Deck card + role_send) is built on.
+# machinery multi-turn E2E scenarios are built on.
 set -euo pipefail
 result="${1:-}"
 root="${CHECK_ROOT:-$PWD}"

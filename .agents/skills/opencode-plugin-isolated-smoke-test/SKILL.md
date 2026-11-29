@@ -1,6 +1,6 @@
 ---
 name: opencode-plugin-isolated-smoke-test
-description: Use when developing or validating an opencode TypeScript plugin in isolation: typecheck with `bun build --no-bundle`, smoke-test plugin handlers (e.g. experimental.chat.system.transform) by importing the default export and invoking it with a mock output, isolate user-scope reads via a fake HOME dir with symlinks, and clean up temp artifacts. Trigger keywords: opencode plugin, plugin handler smoke test, agents-bridge, skill frontmatter parse, bun build --no-bundle, fake HOME symlink, system prompt transform plugin.
+description: Use when developing or validating an opencode TypeScript plugin in isolation: typecheck with bun build --no-bundle, smoke-test handlers with a mock output, isolate user-scope reads via a fake HOME.
 ---
 
 Use when developing an opencode plugin written in TypeScript (system-prompt transformers, tool hooks, session-idle watchers) and you need to verify it typechecks and behaves correctly WITHOUT launching a full opencode session, especially plugins that parse markdown-table catalogs (MANIFEST.md / .agents bridges) and inject into the system prompt.

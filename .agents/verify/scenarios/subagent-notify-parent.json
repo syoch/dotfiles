@@ -1,0 +1,16 @@
+[
+  {
+    "tool_calls": [
+      {
+        "id": "call_sub1",
+        "type": "function",
+        "function": {
+          "name": "subagent",
+          "arguments": "{\"description\":\"notify-probe\",\"prompt\":\"Reply with the single word DONE.\",\"background\":true,\"agent\":\"general\"}"
+        }
+      }
+    ]
+  },
+  { "content": "PARENT-TURN2", "sleepMs": 20000 },
+  { "content": "PARENT-AFTER-NOTIFY" }
+]

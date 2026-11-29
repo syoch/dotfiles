@@ -2,6 +2,9 @@
 
 IPv6 アドレスを持たない VPS 上で Node の `fetch` が固まる問題の診断と対処。
 
+## TL;DR
+IPv6 経路が無い環境で Node 20+ の `fetch` が `ETIMEDOUT` になるのは、undici の `autoSelectFamily`（Happy Eyeballs）が IPv6 を先に試すため。`NODE_OPTIONS=--no-network-family-autoselection` で解消する（`--dns-result-order=ipv4first` では直らない）。
+
 ## 症状
 
 `fetch failed` または `AggregateError [ETIMEDOUT]`。

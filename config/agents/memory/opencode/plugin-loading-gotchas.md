@@ -1,4 +1,10 @@
-# opencode plugin の落とし穴（実測 2026-10-06）
+# opencode plugin の落とし穴
+
+## TL;DR
+- plugin ファイルは**全 named export を plugin 関数として呼ぶ**。`export const FOO = "..."` を 1 個混ぜるとファイル全体が無言でロード失敗する（`export default` のみ使う）。
+- tool 名は `<file>_<export>`（ハイフン保持）。plugin の `tool: {}` マップはモデルに見えない。
+- plugin はサーバー起動時にロードされる。ファイル追加は再起動まで反映されない。`/event?directory=` はディレクトリ指定が必須。
+- `/tmp` に置いた plugin はロードされない（import は realpath 解決で `node_modules` が必要）。実 plugin は repo 内に置き `node_modules` を symlink する。
 
 ## 1. plugin はファイル内の「全 export」を plugin 関数として呼ぶ
 

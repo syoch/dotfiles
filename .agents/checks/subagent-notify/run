@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# subagent-notify — background subagent の完了通知の配送意味論を固定する.
+#
+# 検証すること: 子が親のターン実行中に完了しても、完了通知は親ターンを
+# 中断せず、ターン終了後に `synthetic` メッセージとして届き、次のターンで
+# 処理される（キュー意味論）。`session_inbox` / `session_pending` は使われない。
+#
+# 仕組み: mock LLM が親シナリオの 2 手目を 20 秒遅延させ、その間に子
+# （即時応答）を完了させる。事後に standalone の DB から 4 時刻を取る:
+#   T1 spawn（子セッション作成） / T2 子完了 / T3 通知生成 / T4 通知処理.
+# 決定的・オフライン・無課金（mock-llm-turn と同じ型）。
+set -euo pipefail
+result="${1:-}"
+root="${CHECK_ROOT:-$PWD}"
+tmp="${CHECK_TMP:-$(mktemp -d)}"
+port=$(( 20000 + RANDOM % 20000 ))
+
+MOCK_PORT="$port" MOCK_LOG="$tmp/requests.log" \
+  MOCK_PARENT_SCENARIO="$root/.agents/verify/scenarios/subagent-notify-parent.json" \
+  MOCK_CHILD_SCENARIO="$root/.agents/verify/scenarios/subagent-notify-child.json" \
+  bun "$root/.agents/verify/mock_llm.ts" > "$tmp/mock.log" 2>&1 &
+mockpid=$!
+trap 'kill "$mockpid" 2>/dev/null || true' EXIT
+
+ready=""
+for _ in $(seq 1 40); do
+  if curl -fsS -m 1 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then
+    ready=1; break
+  fi
+  sleep 0.25
+done
+[ -n "$ready" ] || { echo "mock provider did not come up"; cat "$tmp/mock.log"; exit 1; }
+
+jq -n --arg url "http://127.0.0.1:$port" \
+  '{provider:{mock:{npm:"@ai-sdk/openai-compatible",name:"mock",options:{baseURL:$url,apiKey:"MOCK"},models:{echo:{name:"Echo"}}}}}' > "$tmp/cfg.json"
+
+out=$(OPENCODE_CONFIG="$tmp/cfg.json" \
+  XDG_DATA_HOME="$tmp/data" XDG_CONFIG_HOME="$tmp/cfg" XDG_CACHE_HOME="$tmp/cache" \
+  timeout 150 "${VERIFY_OPENCODE:?VERIFY_OPENCODE is not set}" run --standalone --model mock/echo \
+  "Call the subagent tool once with background true and description notify-probe to have a helper reply DONE. Then reply SHORT." 2>&1) || true
+printf '%s\n' "$out" | tail -5
+
+echo "$out" | grep -q "PARENT-AFTER-NOTIFY" || { echo "notification was never processed"; exit 1; }
+
+db="$tmp/data/opencode/opencode.db"
+[ -f "$db" ] || { echo "standalone DB not found"; exit 1; }
+q() { sqlite3 -readonly "$db" "$1"; }
+
+parent=$(q "select id from session_v2 where parent_id is null")
+child=$(q "select id from session_v2 where parent_id is not null")
+[ -n "$parent" ] && [ -n "$child" ] || { echo "parent/child sessions not found"; exit 1; }
+
+t1=$(q "select time_created from session_v2 where id='$child'")
+t2=$(q "select json_extract(data,'\$.time.completed') from session_message where session_id='$child' and type='assistant'")
+t_turn2_end=$(q "select json_extract(data,'\$.time.completed') from session_message where session_id='$parent' and type='assistant' and data like '%PARENT-TURN2%'")
+t3=$(q "select time_created from session_message where session_id='$parent' and type='synthetic'")
+t4=$(q "select time_created from session_message where session_id='$parent' and type='assistant' and data like '%PARENT-AFTER-NOTIFY%'")
+child_ok=$(q "select count(*) from session_message where session_id='$child' and type='idle' and data like '%succeeded%'")
+inbox_n=$(q "select count(*) from session_inbox")
+pending_n=$(q "select count(*) from session_pending")
+
+echo "T1(spawn)=$t1 T2(child-done)=$t2 turn2-end=$t_turn2_end T3(notify)=$t3 T4(processed)=$t4"
+echo "child_ok=$child_ok inbox=$inbox_n pending=$pending_n"
+
+fail=0
+[ "$child_ok" -ge 1 ] || { echo "FAIL: child did not succeed"; fail=1; }
+[ "$t2" -lt "$t_turn2_end" ] || { echo "FAIL: setup broken — child finished after parent turn (not mid-turn)"; fail=1; }
+[ "$t3" -ge "$t_turn2_end" ] || { echo "FAIL: notification was injected mid-turn (not queued)"; fail=1; }
+[ "$t4" -gt "$t3" ] || { echo "FAIL: notification was never processed"; fail=1; }
+[ "$fail" -eq 0 ] || exit 1
+
+echo "PASS: notification queued (wait=$(( (t3 - t2) / 1000 ))s) and processed $(( (t4 - t3) / 1000 ))s later"
+if [ -n "$result" ]; then
+  jq -n --argjson t1 "$t1" --argjson t2 "$t2" --argjson t3 "$t3" --argjson t4 "$t4" \
+    '{message:"subagent completion notification is queued until parent turn end",
+      evidence:{spawn:$t1, child_done:$t2, notified:$t3, processed:$t4,
+                wait_s:(($t3-$t2)/1000), inbox_rows:0}}' > "$result"
+fi

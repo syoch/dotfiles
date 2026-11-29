@@ -1,6 +1,7 @@
-# 検証ハーネス（verify）設計 — 2026-10-17 確定
+# 検証ハーネス（verify）設計
 
-出典: dotfiles セッション（P1「検証の定型化」の設計議論）。バックログは `design/agent-harness-feedback`。
+## TL;DR
+`verify` ツール（plugin tool）は作らず、CLI `verify` ＋ repo-scope チェックの規約で検証を定型化する。runner は自作（exit 0=pass / 1=fail / 77=skip）、結果は SQLite（`$XDG_DATA_HOME/opencode/verify/verify.db`）にログ全量保存し `verify gc` で FS に返す。設計・実装計画の正本は dotfiles の project scope memory `design/verify-harness`。
 
 ## 決定
 - **`verify` ツール（plugin tool）は作らない**。CLI `verify` ＋ チェック本体の規約で足りる。
@@ -15,8 +16,8 @@
   - `PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000` で**並列書き込み安全**（追記の flock 不要）。
   - `opencode.db` と**同居させるが別ファイル**（opencode の migration と衝突させない。join は `ATTACH`）。
   - `exclusive` チェックの相互排他だけは **flock**（カーネルがクラッシュ時に自動解放するため DB ロック行より頑健）。
-- **ログは DB に全量保存**（上限なし、`run_logs`）。FS に置くのと容量はほぼ同じ（ページ端数のみ）なので切らない。代わりに `PRAGMA auto_vacuum=INCREMENTAL` で作成し、`verify gc` が `wal_checkpoint(TRUNCATE)` → `incremental_vacuum` → `wal_checkpoint(TRUNCATE)` を走らせて**削除分を FS に返す**（WAL は checkpoint まで本体に反映されないため両方必要。実測 1920→896 KiB）。
-- **メタ機構は入れない**（「テストのテスト」回避）: manifest による PASS_TO_PASS 保護 / `why:` 強制 / FAIL_TO_PASS 自動ゲートは**今は作らない**。弱体化が観測されたら追加（YAGNI）。運用ルールは 2 つだけ: ①修正したらチェックを 1 本足す ②既存チェックの変更は著者以外がレビュー。
+- **ログは DB に全量保存**（上限なし、`run_logs`）。FS に置くのと容量はほぼ同じなので切らない。代わりに `PRAGMA auto_vacuum=INCREMENTAL` で作成し、`verify gc` が `wal_checkpoint(TRUNCATE)` → `incremental_vacuum` → `wal_checkpoint(TRUNCATE)` を走らせて**削除分を FS に返す**（WAL は checkpoint まで本体に反映されないため両方必要。実測 1920→896 KiB）。
+- **メタ機構は入れない**（「テストのテスト」回避）: manifest による PASS_TO_PASS 保護 / `why:` 強制 / FAIL_TO_PASS 自動ゲートは**今は作らない**（YAGNI）。運用ルールは 2 つだけ: ①修正したらチェックを 1 本足す ②既存チェックの変更は著者以外がレビュー。
 
 ## 並列安全性
 | 危険 | 対策 |
@@ -63,7 +64,7 @@ CREATE INDEX runs_repo_name_ts ON runs(repo, name, ts DESC);
 - runner の配布: dotfiles `config/agents/bin/verify` を HM で `~/.local/bin/verify` に配布（他 repo は呼ぶだけ）か、各 repo にコピーか。
 - runner の実装言語: bun（`bun:sqlite`、ハーネスと同じ TS 系）か shell＋`sqlite3` CLI か（どちらも Nix にあり PATH には無い → HM で導入）。
 
-## 実装（2026-10-17 完了）
+## 実装
 - `packages/verify.nix`（`writeShellApplication`）＋ `packages/verify/verify.ts`（bun＋`bun:sqlite`）。flake overlay `verify` ＋ `packages.x86_64-linux.verify`。
 - HM: `modules-hm/apps/opencode.nix` に `hm-module.opencode.verify.{enable,package}`、`components/home/syoch/default.nix` で enable → `home.packages` 経由で `~/.local/bin/verify`。**Makefile ターゲットは作らない**（CLI が PATH にあり、`make verify ARGS=…` は `verify …` より不便な薄い別名にすぎないため）。
 - runner がチェックへ渡す PATH ＝ wrapper の `runtimeInputs`（bash/bun/sqlite/jq/curl/git/flock/coreutils/sed/grep/findutils/nix/systemd）。**チェック側は依存を持たない**（追加は `packages/verify.nix` の runtimeInputs に足す）。
@@ -81,7 +82,7 @@ CREATE INDEX runs_repo_name_ts ON runs(repo, name, ts DESC);
 - HM switch（`nix run home-manager/master -- switch --flake .`）は未実行（作業ツリーに Talk 撤去等の未コミット変更が多数あるため、適用はユーザー判断）。
 - P1 の残り: skill 側の `verified_with`＋probe 規約、検証式の包含判定、`--ephemeral`/`--session-tag`（upstream）。
 
-## runner v2（2026-10-18）
+## runner v2
 - **ログは DB に全量保存**（`run_logs`、上限なし）＝ファイルを一切残さない。チェックの結果 JSON も runner が作る `mktemp -d`（`$CHECK_TMP`）内に置き、読み終えたら削除（＝状態ディレクトリは DB と `locks/` だけ）。
 - `PRAGMA auto_vacuum=INCREMENTAL`（初回 open 時に未設定なら `VACUUM` で切替）＋ `journal_size_limit=64MiB`。`verify gc` は `DELETE` → `wal_checkpoint(TRUNCATE)` → `incremental_vacuum` → `wal_checkpoint(TRUNCATE)`（**checkpoint を挟まないと縮まない**）。実測 1920→896 KiB。
 - CLI: `verify log <name>` は **cat**（`-n` で末尾のみ）、`verify export [--out DIR]` がログ＋レコードをファイル出力、`verify stats` が件数とログ容量、`verify gc --days/--max-mb`。
@@ -95,18 +96,15 @@ CREATE INDEX runs_repo_name_ts ON runs(repo, name, ts DESC);
 - HM 導入済みの `verify` は store path 固定なので、`packages/verify/verify.ts` を変えたら **`rebuild-hm` が要る**（変更中は `nix shell nixpkgs#bun -c bun packages/verify/verify.ts` で直接テスト）。
 
 ## 計画文書（正本）
-- **`~/.opencode/plan/verify-harness.md`**（2026-10-18 作成）に設計の正本を書き出した。
-  構成: 目的 / 用語（分離・隔離・回収）/ 確定設計（verify CLI・チェック分類・隔離実装・venue・リソース管理・実測事実）/
-  実装済み / **Phase 0–5 の実装計画**（前提整備 → コンテナ実行 → health 分離と再分類 → check SDK＋mock LLM →
-  compose venue → nixosTest 3 段）/ 検証方法 / 落とし穴 / 未決・保留。
+- **`~/.opencode/plan/verify-harness.md`** に設計の正本を書き出した（その後 project scope へ移動）。
+  構成: 目的 / 用語（分離・隔離・回収）/ 確定設計（verify CLI・チェック分類・隔離実装・venue・リソース管理・実測事実）/ 実装済み / **Phase 0–5 の実装計画** / 検証方法 / 落とし穴 / 未決・保留。
 - 実装の順序と合格条件はこの文書を参照する（memory は決定の要約、文書は手順と合格条件）。
 
-## 正本の移動（2026-10-18）
-- 設計・実装計画の**正本は dotfiles の project scope memory `design/verify-harness`** に移した
-  （`~/.opencode/plan` は使わない方針になったため）。この global topic は**決定の要約と実測の記録**として残す。
+## 正本の移動
+- 設計・実装計画の**正本は dotfiles の project scope memory `design/verify-harness`** に移した（`~/.opencode/plan` は使わない方針になったため）。この global topic は**決定の要約と実測の記録**として残す。
 - 実装の順序・合格条件は project scope の topic を参照する。
 
-## 隔離検証の安全則（追記 2026-10-18）
+## 隔離検証の安全則
 - 隔離の**検証操作自体**が実害を与えうる: **A** 検証が有害操作になる（書込/変更系メソッド）／**B** 非サンドボックスで実行される経路（フォールバック・直接実行）。
 - 規則: **R1 フェイルクローズ（フォールバック禁止）** / **R2 適用済み構成を読んで assert**（`docker inspect`・`/proc/self/mountinfo`。書込確認は一意名センチネル、ネットは **GET のみ**）/ **R3 実サーバの URL・資格情報をチェックに渡さない** / **R4 変更系チェックは `CHECK_SANDBOX` で自己防衛** / **R5 rootfs 全体で効かせる**（`--read-only`＋`/work` のみ rw）/ **R6 docker socket は runner のみ**。
 - 詳細は dotfiles の project scope `design/verify-harness` 付録A。

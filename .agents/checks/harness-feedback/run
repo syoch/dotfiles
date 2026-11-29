@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# The harness-feedback detector, tested against a scratch SQLite database: a
+# finding must be filed exactly once. The first scan files the findings, the
+# second scan must file nothing, because the fingerprint is already recorded --
+# the findings table is the only state the detector keeps.
+#
+# The detector is bun/TypeScript (bun:sqlite), so the sandbox needs nothing
+# but bun. The fixture supplies a tiny opencode DB (an empty part table) and
+# one fake skill, so the findings do not depend on the host's history.
+set -euo pipefail
+result="${1:-}"
+root="${CHECK_ROOT:-$PWD}"
+mod="$CHECK_TMP/mod"
+
+mkdir -p "$mod/scripts" "$mod/home/.agents/skills/fixture"
+cp "$root/scripts/feedback" "$mod/scripts/"
+
+cat > "$mod/home/.agents/skills/fixture/SKILL.md" <<'MD'
+---
+name: fixture
+description: Use when the feedback detector needs a skill to look at.
+---
+# fixture
+MD
+
+# Fixture opencode DB: an empty part table so the cost detectors have no
+# history to read.
+cat > "$mod/seed.ts" <<'TS'
+import { Database } from "bun:sqlite"
+const db = new Database(process.argv[2])
+db.run(`create table if not exists part (
+  id text primary key, message_id text, session_id text, time_created integer,
+  time_updated integer, data text)`)
+db.close()
+TS
+bun "$mod/seed.ts" "$mod/opencode.db"
+
+export HOME="$mod/home"
+export OPENCODE_DB="$mod/opencode.db"
+export DOTFILES_REPO="$root"
+export HARNESS_DB="$mod/harness.db"
+
+first=$(cd "$mod" && bun scripts/feedback scan --create 2>&1)
+second=$(cd "$mod" && bun scripts/feedback scan --create 2>&1)
+echo "$first"
+echo "--- second run ---"
+echo "$second"
+
+created_first=$(printf '%s\n' "$first" | sed -n 's/^# created \([0-9]*\) finding.*/\1/p')
+created_second=$(printf '%s\n' "$second" | sed -n 's/^# created \([0-9]*\) finding.*/\1/p')
+rows=$(bun -e "const {Database}=await import('bun:sqlite');const db=new Database('$mod/harness.db',{readonly:true});console.log(db.query('select count(*) as n from findings').get().n)")
+
+if [ "${created_first:-0}" -lt 1 ]; then
+  echo "FAIL: the first scan filed nothing, so the dedupe is not exercised"
+  exit 1
+fi
+if [ "${created_second:-0}" -ne 0 ]; then
+  echo "FAIL: the second scan filed ${created_second} finding(s); a fingerprint already recorded must not be proposed again"
+  exit 1
+fi
+if [ "$rows" -ne "${created_first:-0}" ]; then
+  echo "FAIL: the database holds $rows rows but the scan reported ${created_first:-0}"
+  exit 1
+fi
+
+if [ -n "$result" ]; then
+  jq -n --arg first "$created_first" --arg second "$created_second" \
+    '{message:"the feedback detector files each finding exactly once", evidence:{first_run:$first, second_run:$second}}' > "$result"
+fi

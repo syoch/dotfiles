@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""token-report — opencode DB からツール別の出力量・探索パターンを集計する.
+
+「どの操作がトークンを食っているか」を実測するためのレポート。
+コード索引や規約の改善前後を同じコマンドで比較する。
+
+  token-report                # 直近 14 日
+  token-report --days 3
+  token-report --db ~/.local/share/opencode/opencode-stable.db
+  token-report --reads        # 再読込の多いファイルも出す（既定 on）
+"""
+import argparse
+import collections
+import json
+import os
+import re
+import sqlite3
+import time
+
+DB_DEFAULT = "~/.local/share/opencode/opencode.db"
+EXPLORE = re.compile(r"\b(rg|grep|find|fd|ls|cat|head|tail|sed -n|awk|wc)\b")
+
+
+def connect(path):
+    path = os.path.expanduser(path)
+    if not os.path.exists(path):
+        raise SystemExit(f"no db: {path}")
+    c = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    c.execute("pragma busy_timeout=5000")
+    return c
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--days", type=int, default=14)
+    ap.add_argument("--db", default=DB_DEFAULT)
+    ap.add_argument("--top", type=int, default=12)
+    ap.add_argument("--reads", action="store_true", default=True)
+    a = ap.parse_args()
+
+    c = connect(a.db)
+    since = int(time.time() * 1000) - a.days * 86400 * 1000
+    t0 = time.time()
+    rows = c.execute(
+        """select json_extract(data,'$.type'), json_extract(data,'$.tool'),
+                  json_extract(data,'$.state.input'),
+                  length(json_extract(data,'$.state.output')),
+                  length(json_extract(data,'$.text')),
+                  session_id, time_created
+           from part where time_created > ?""", (since,)).fetchall()
+
+    calls = collections.Counter()
+    chars = collections.Counter()
+    first = collections.Counter()
+    first_chars = collections.Counter()
+    reads = collections.Counter()
+    read_chars = collections.Counter()
+    sessions = set()
+    days = collections.Counter()
+    text_chars = 0
+    explore_calls = 0
+    bash_calls = 0
+
+    for ty, tool, inp, olen, tlen, sid, ts in rows:
+        sessions.add(sid)
+        days[time.strftime("%m-%d", time.localtime(ts / 1000))] += 1
+        if ty == "text":
+            text_chars += tlen or 0
+            continue
+        if ty != "tool":
+            continue
+        olen = olen or 0
+        calls[tool or "?"] += 1
+        chars[tool or "?"] += olen
+        try:
+            d = json.loads(inp) if inp else {}
+        except Exception:
+            d = {}
+        if tool == "bash":
+            bash_calls += 1
+            cmd = (d.get("command") or "").strip()
+            if EXPLORE.search(cmd):
+                explore_calls += 1
+            words = [w for w in re.split(r"[\s|;&]+", cmd)
+                     if w and not re.match(r"^(cd|x|export|set|source|env)$", w)]
+            w = words[0] if words else "?"
+            first[w] += 1
+            first_chars[w] += olen
+        elif tool in ("read", "grep"):
+            p = d.get("filePath") or d.get("path") or "?"
+            reads[p] += 1
+            read_chars[p] += olen
+
+    total_out = sum(chars.values())
+    print(f"DB: {a.db}  期間: 直近 {a.days} 日  ({len(rows)} parts, {len(sessions)} sessions)"
+          f"  [{time.time() - t0:.1f}s]")
+    print(f"tool/assistant 出力: {total_out/1e6:.2f} M chars (tools) + {text_chars/1e6:.2f} M chars (text)"
+          f"  ≈ {(total_out + text_chars)/4/1e3:.0f}k tokens")
+    print(f"bash: {bash_calls} 回, うち探索系(rg/find/ls/cat/sed/head/wc): {explore_calls}"
+          f" ({100*explore_calls/max(1,bash_calls):.0f}%)")
+
+    print("\n--- 出力量の多いツール ---")
+    for k, v in chars.most_common(a.top):
+        print(f"  {k:34s} {calls[k]:6d} calls  {v/1e6:7.2f} M chars  {v/max(1,calls[k]):6.0f} chars/call")
+
+    print("\n--- bash の先頭語 ---")
+    for k, v in first.most_common(a.top):
+        print(f"  {k[:36]:36s} {v:5d} calls  {first_chars[k]/1e6:6.2f} M chars")
+
+    if a.reads:
+        print("\n--- 再読込の多いファイル ---")
+        for k, v in reads.most_common(a.top):
+            print(f"  {v:3d}x {read_chars[k]:7d} chars  {k[-88:]}")
+        dup = sum(1 for p, n in reads.items() if n > 1)
+        print(f"  read/grep: {sum(reads.values())} 回 / {len(reads)} ファイル, 2 回以上: {dup} 件")
+
+    print("\n--- 日別 part 数 ---")
+    for k in sorted(days)[-10:]:
+        print(f"  {k}  {days[k]}")
+
+
+if __name__ == "__main__":
+    main()

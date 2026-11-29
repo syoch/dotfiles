@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""token-report-api — opencode サーバ API から使用量とツール出力を集計する.
+
+DB (`part` テーブル) を読む `token-report` と違い、こちらは **動いている
+サーバの API** を読む。DB は 2026-10-17 以降書き込まれていない（V2 は
+event ストアに圧縮保存する）ため、直近の計測はこちらが正。
+
+  token-report-api                # 直近 14 日
+  token-report-api --days 3
+  token-report-api --top 20
+  token-report-api --json         # 機械可読
+  token-report-api --base http://127.0.0.1:12000
+
+認証は OPENCODE_SERVER_PASSWORD、無ければ
+`systemctl --user show opencode.service -p Environment` から拾う。
+
+制約: /api/session/<id>/message は **1 セッション 200 メッセージまで**
+（offset は無視される）。長いセッションの古い部分は取れない。
+"""
+import argparse
+import base64
+import collections
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+
+EXPLORE = re.compile(r"\b(rg|grep|find|fd|ls|cat|head|tail|sed -n|awk|wc)\b")
+HEREDOC = re.compile(r"<<'?\w+'?")
+CD_PREFIX = re.compile(r"^\s*cd\s+(\S+)\s*&&\s*")
+ENV_SETUP = re.compile(r"(^|&&\s*|;\s*)(export\s+[A-Za-z_]|[A-Za-z_][A-Za-z0-9_]*=\$)")
+
+
+def password():
+    pw = os.environ.get("OPENCODE_SERVER_PASSWORD")
+    if pw:
+        return pw
+    try:
+        out = subprocess.run(
+            ["systemctl", "--user", "show", "opencode.service", "-p", "Environment"],
+            capture_output=True, text=True, timeout=10,
+        ).stdout
+    except Exception as e:
+        raise SystemExit(f"cannot read service environment: {e}")
+    m = re.search(r"OPENCODE_SERVER_PASSWORD=(\S+)", out)
+    if not m:
+        raise SystemExit("OPENCODE_SERVER_PASSWORD not found (set it or start opencode.service)")
+    return m.group(1)
+
+
+def make_client(base, pw):
+    token = base64.b64encode(f"opencode:{pw}".encode()).decode()
+
+    def get(path):
+        req = urllib.request.Request(base + path, headers={"Authorization": f"Basic {token}"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.loads(r.read().decode())
+
+    return get
+
+
+def tool_parts(msg):
+    for c in msg.get("content") or msg.get("parts") or []:
+        if c.get("type") == "tool":
+            yield c
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--days", type=int, default=14)
+    ap.add_argument("--top", type=int, default=12)
+    ap.add_argument("--base", default=os.environ.get("OPENCODE_BASE", "http://127.0.0.1:12000"))
+    ap.add_argument("--json", action="store_true")
+    a = ap.parse_args()
+
+    t0 = time.time()
+    get = make_client(a.base, password())
+    since_ms = int(time.time() * 1000) - a.days * 86400 * 1000
+
+    sessions = get("/api/session").get("data") or []
+    sessions = [s for s in sessions if (s.get("time", {}).get("updated") or 0) >= since_ms]
+
+    def fetch(s):
+        try:
+            return s, get(f"/api/session/{s['id']}/message?limit=200").get("data") or []
+        except urllib.error.HTTPError as e:
+            return s, [] if e.code == 404 else []
+
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        loaded = list(ex.map(fetch, sessions))
+
+    calls = collections.Counter()
+    out_chars = collections.Counter()
+    with_output = collections.Counter()
+    first = collections.Counter()
+    first_chars = collections.Counter()
+    reads = collections.Counter()
+    read_chars = collections.Counter()
+    msgs_total = 0
+    truncated_sessions = 0
+    text_chars = 0
+    bash_calls = explore_calls = 0
+    heredoc_calls = cd_calls = env_calls = 0
+    tok = collections.Counter()
+    cost = 0.0
+    per_session = []
+
+    for s, msgs in loaded:
+        msgs = [m for m in msgs if (m.get("time", {}).get("created") or 0) >= since_ms]
+        if len(msgs) >= 200:
+            truncated_sessions += 1
+        msgs_total += len(msgs)
+        s_tok = collections.Counter()
+        s_cost = 0.0
+        for m in msgs:
+            if m.get("type") == "assistant":
+                t = m.get("tokens") or {}
+                if t:
+                    s_tok["input"] += t.get("input", 0)
+                    s_tok["output"] += t.get("output", 0)
+                    s_tok["reasoning"] += t.get("reasoning", 0)
+                    s_tok["cache_read"] += (t.get("cache") or {}).get("read", 0)
+                s_cost += m.get("cost") or 0
+            for c in m.get("content") or []:
+                if c.get("type") == "text":
+                    text_chars += len(c.get("text") or "")
+                if c.get("type") != "tool":
+                    continue
+                name = c.get("name") or c.get("tool") or "?"
+                calls[name] += 1
+                meta = c.get("state", {}).get("metadata") or {}
+                o = meta.get("output")
+                if isinstance(o, str):
+                    out_chars[name] += len(o)
+                    with_output[name] += 1
+                inp = c.get("state", {}).get("input") or {}
+                if name in ("bash", "shell"):
+                    bash_calls += 1
+                    cmd = (inp.get("command") or "").strip()
+                    if EXPLORE.search(cmd):
+                        explore_calls += 1
+                    if HEREDOC.search(cmd):
+                        heredoc_calls += 1
+                    if CD_PREFIX.match(cmd):
+                        cd_calls += 1
+                    if ENV_SETUP.search(cmd):
+                        env_calls += 1
+                    body = CD_PREFIX.sub("", cmd)
+                    words = [w for w in re.split(r"[\s|;&]+", body)
+                             if w and not re.match(r"^(cd|x|export|set|source|env)$", w)]
+                    w = words[0] if words else "?"
+                    first[w] += 1
+                    first_chars[w] += len(o) if isinstance(o, str) else 0
+                elif name in ("read", "grep"):
+                    p = inp.get("filePath") or inp.get("path") or "?"
+                    reads[p] += 1
+                    read_chars[p] += len(o) if isinstance(o, str) else 0
+        tok.update(s_tok)
+        cost += s_cost
+        per_session.append({
+            "id": s["id"], "msgs": len(msgs),
+            "tokens": dict(s_tok), "cost": round(s_cost, 4),
+        })
+
+    total_out = sum(out_chars.values())
+    real = dict(tok)
+
+    if a.json:
+        print(json.dumps({
+            "base": a.base, "days": a.days, "sessions": len(sessions),
+            "messages": msgs_total, "truncated_sessions": truncated_sessions,
+            "tokens": real, "cost": round(cost, 4),
+            "tools": {k: {"calls": calls[k], "output_chars": out_chars[k],
+                          "with_output": with_output[k]} for k in calls},
+            "bash": {"calls": bash_calls, "explore": explore_calls,
+                     "heredoc": heredoc_calls, "cd_prefix": cd_calls, "env_setup": env_calls},
+            "reads": dict(reads),
+            "sessions_detail": sorted(per_session, key=lambda x: -x["cost"]),
+        }, ensure_ascii=False, indent=1))
+        return
+
+    print(f"API: {a.base}  期間: 直近 {a.days} 日  "
+          f"({len(sessions)} sessions, {msgs_total} messages)  [{time.time() - t0:.1f}s]")
+    if truncated_sessions:
+        print(f"  注: 200 メッセージ上限に達したセッション {truncated_sessions} 件"
+              f"（それより古い部分は API から取れない）")
+
+    print(f"\n実測トークン（assistant メッセージ）: input {real.get('input',0)/1e6:.1f}M"
+          f" / output {real.get('output',0)/1e6:.2f}M / reasoning {real.get('reasoning',0)/1e6:.2f}M"
+          f" / cache-read {real.get('cache_read',0)/1e6:.1f}M   cost ${cost:.2f}")
+    print(f"tool 出力: {total_out/1e6:.2f} M chars (output を持つ呼び出しのみ)"
+          f" + assistant text {text_chars/1e6:.2f} M chars")
+    print(f"tool 呼び出し: {sum(calls.values())} 回")
+    print(f"bash: {bash_calls} 回, うち探索系: {explore_calls}"
+          f" ({100*explore_calls/max(1,bash_calls):.0f}%)")
+    print(f"bash 構造: heredoc {100*heredoc_calls/max(1,bash_calls):.0f}%"
+          f" / cd 前置き {100*cd_calls/max(1,bash_calls):.0f}%"
+          f" / env 設定 {100*env_calls/max(1,bash_calls):.0f}%")
+
+    print("\n--- 呼び出し回数の多いツール ---")
+    for k, v in calls.most_common(a.top):
+        ch = out_chars[k]
+        avg = f"{ch/max(1,with_output[k]):6.0f} chars/call" if with_output[k] else "        (no output)"
+        print(f"  {k:34s} {v:6d} calls  {ch/1e6:7.2f} M chars  {avg}")
+
+    print("\n--- bash の先頭語 ---")
+    for k, v in first.most_common(a.top):
+        print(f"  {k[:36]:36s} {v:5d} calls  {first_chars[k]/1e6:6.2f} M chars")
+
+    print("\n--- 再読込の多いファイル ---")
+    for k, v in reads.most_common(a.top):
+        print(f"  {v:3d}x {read_chars[k]:7d} chars  {k[-88:]}")
+    dup = sum(1 for _, n in reads.items() if n > 1)
+    print(f"  read/grep: {sum(reads.values())} 回 / {len(reads)} ファイル, 2 回以上: {dup} 件")
+
+    print("\n--- セッション別コスト（上位） ---")
+    for s in sorted(per_session, key=lambda x: -x["cost"])[:a.top]:
+        print(f"  ${s['cost']:7.3f}  {s['msgs']:4d} msgs  "
+              f"out {s['tokens'].get('output',0)/1e3:8.0f}k tok  {s['id']}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,5 +1,8 @@
 # FL Studio を Linux/Wine で動かしてコマンドラインレンダリングする
 
+## TL;DR
+FL Studio 26.1.4 以降は素の Wine では起動しない（Wine crypt32 の PKCS#7 バグ）。WineHQ MR !11824 を当てた Wine で動く。レンダリングは `FL64.exe /R /Ewav /O<出力先> <project.flp>`。ヘッドレスではモーダルダイアログ除去・プラグインDB/参照パスの整備・**音声ドライバ無効化**が必須で、失敗時は前回出力 WAV を「成功」と誤読しないよう MD5 とタイムスタンプを確認する。
+
 ## 1. FL Studio 26.1.4 以降は素の Wine では起動しない (Wine 側のバグ)
 
 起動時に "The validity of the program could not be verified. Please reinstall it and try again."
@@ -92,7 +95,7 @@ if id < 64: 1 byte / < 128: 2 bytes / < 192: 4 bytes / else: varint長 + デー�
 - 特定チャンネルが鳴っているか確認するには、そのパターンだけを残したコピーを
   レンダリングして RMS を見る。ミックスとの相関 (`corr`) も有効。
 
-## 7. 追記: `%FLStudioUserData%` の正体とプラグインDB (重要)
+## 7. `%FLStudioUserData%` の正体とプラグインDB
 
 FL の `%FLStudioUserData%` は、レジストリ `Shared\Paths` の **"Shared data" の値そのものではない**。
 
@@ -119,7 +122,7 @@ FL が起動時に作ろうとする「ユーザーデータフォルダ」は `
 FL は起動時に自分で空の `Presets/Plugin database` を作るので、
 そこへユーザー環境の実データをマージすること。
 
-## 8. 追記: エラー/警告の読み方 (WINEDEBUG)
+## 8. エラー/警告の読み方 (WINEDEBUG)
 
 `WINEDEBUG=-all` は `err:` も消してしまうので、検証時は
 `WINEDEBUG=err+all,warn+all` を使う。ログ行は `0024:warn:channel:...` の形なので
@@ -143,7 +146,7 @@ FL Studio 26.1.7 + Wine 11 の実測 (正常にレンダリングできた状態
   - `file:... not found (c0000034/c000003a)` … FL が複数パスを順に探す正常動作
   - `module:LdrGetProcedureAddress ... not found` … WebView2 等の任意 API
 
-## 9. 追記: 非決定的だったレンダリング長
+## 9. レンダリング長の非決定性と MD5 安定確認
 
 プラグインDBを直す前後でレンダリング長が変わった (13.24 s → 14.48 s)。
 直後は 14.409 s / 14.477 s と 2 回で微妙に違い、その後は安定して
@@ -151,7 +154,7 @@ MD5 一致するようになった (FL が初回にプラグインDBを更新す
 **プラグインDBを整えた後、同じ条件で 2 回レンダリングして MD5 が一致することを
 確認してから成果物にすること。**
 
-## 10. 追記: プロジェクトが参照する VST3 は `C:\Program Files\Common Files\VST3` に置く
+## 10. プロジェクトが参照する VST3 の配置
 
 `.flp` はプラグインを**フルパスで**記憶している。VST3/CLAP はほぼ必ず
 `C:\Program Files\Common Files\VST3\...` / `C:\Program Files\Common Files\CLAP\...`
@@ -173,7 +176,7 @@ Wine ログに `err:seh:... exception c0000005` (アクセス違反) が記録�
 正規表現 `[A-Za-z]:\\[^\x00]{2,180}?\.(vst3|dll|clap)` で走査すれば取れる。
 `D:\` を `/mnt/usbssd` に読み替えて `os.path.exists` すれば実在チェックできる。
 
-## 11. 追記: Kilohearts は HeartCore が必要
+## 11. Kilohearts は HeartCore が必要
 
 kHs 系プラグインは共通モジュールを要求する:
 
@@ -184,7 +187,7 @@ Windows 側の `C:\ProgramData\Kilohearts\` (HeartCore.core_64, licenses/, prese
 このダイアログのタイトルは **"Load Error"** なので、自動 OK のパターンに
 入れておかないとレンダリングが止まる。
 
-## 12. 追記: 参照パスを直すとレンダリング結果が変わる
+## 12. 参照パスを直すとレンダリング結果が変わる
 
 プラグインを揃えた結果:
 
@@ -197,7 +200,7 @@ Windows 側の `C:\ProgramData\Kilohearts\` (HeartCore.core_64, licenses/, prese
 **「プラグインが読めていない」状態のレンダリングは短く/薄くなる。**
 警告ダイアログが出ていないか必ず確認すること。
 
-## 13. 追記: 音声ドライバ初期化でハングする (2026-11-08 実測)
+## 13. 音声ドライバ初期化でハングする
 
 **症状**: `/R` レンダーが 302 s でタイムアウトし、WAV が出ない。FL の起動ログ
 (`<prefix>/drive_c/FLUserData/FL Studio/Support/Logs/Startup/Startup *.log`) が

@@ -1,4 +1,9 @@
-# marp-cli で編集可能な PPTX を作る（2026-10-05 実測）
+# marp-cli で編集可能な PPTX を作る
+
+## TL;DR
+- `marp --pptx --pptx-editable` は**ネイティブ PowerPoint テキスト**（`<a:t>` run）を出す。編集できる。`--pptx-editable` なしは 1 スライド 1 画像（`ppt/media/` に PNG、テキスト 0）。
+- PPTX 出力は**ノートを受け取らず**、`<!-- ノート -->` も fragment も展開されない → ノートは `python-pptx` で生成後に注入し、アニメーションはノートに文章で書く。
+- `theme:` だけでは外部 CSS を読まない。CSS は `<style>` で直接 deck に埋める。`html: true` が無いと生 HTML が全部落ちる。
 
 ## 結論
 - `marp --pptx --pptx-editable` は**ネイティブ PowerPoint テキスト**（`<a:t>` run）を出す。編集できる。

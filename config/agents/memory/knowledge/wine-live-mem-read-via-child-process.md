@@ -1,5 +1,8 @@
 # wine プロセスのライブメモリをリードする確実経路（yama ptrace_scope=1 環境）
 
+## TL;DR
+wine プロセスのライブメモリは、対象を**自分の子として起動する子プロセス方式**で読む（yama ptrace_scope=1 でも非祖先からは `/proc/pid/mem` が EPERM のため）。`SIGSTOP` 後に `/proc/<pid>/mem` を `os.pread` でスキャンする。参照実装は FLRev `/tmp/opencode/FLRev/dump/host_scan6.py`。
+
 ## 目的（1行）
 デバッガ不要で wine 上プロセス（FL64.exe 等）のライブメモリを読み、オブジェクトの実測値を取る。
 

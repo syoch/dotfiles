@@ -2,6 +2,9 @@
 
 ユーザー (syoch) の cworks リポジトリにおけるコーディングスタイル。新規コードはこれに合わせる。
 
+## TL;DR
+cworks の Rust/Lua は panic 許容・明示優先。コメントは最小限、エラー処理は `map_or_else` / `let ... else` / `?`、enum は derive + `#[default]` 明示、FFI は null チェックと CString リーク、Lua は `simple()` で応答アンラップ。変更は diff 最小で、Playwright E2E により挙動維持を確認する。
+
 ## Rust 全般
 - **コメントは最小限**。自明でない箇所のみ英語で記載。実行時の挙動説明は `log::trace!` / `log::info!` で代用する（コメント代わり）
 - **エラー/Option 処理**:

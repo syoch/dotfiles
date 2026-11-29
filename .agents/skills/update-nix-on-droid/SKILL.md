@@ -1,6 +1,6 @@
 ---
 name: update-nix-on-droid
-description: Use when updating Nix-on-Droid on the phone. Two stages: (1) initial bootstrap (sshd-only ~450 MiB minimal config via adb), (2) full p30t deployment via SSH once sshd is up. Desktop builds the activation package; phone just imports and activates. Trigger keywords: nix-on-droid update, phone flake switch, droid-build, droid-serve, sshd bootstrap.
+description: Use when updating Nix-on-Droid on the phone: first bootstrap sshd-only via adb, then deploy the full p30t config over SSH (the desktop builds the activation package).
 ---
 
 # update-nix-on-droid

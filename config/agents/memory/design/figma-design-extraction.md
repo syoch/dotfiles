@@ -2,6 +2,9 @@
 
 Figma のデザインから値を抽出する 2 つの方法と、その制限の回避策。
 
+## TL;DR
+Figma の値を抽出する方法は REST API と `.fig` ローカル解析の 2 つ。REST は starter プランで約 88 時間ブロックされることがあるため、大量ノードやブロック時は `openfig-core` の `parseFig(bytes)` で `.fig` をローカル解析する（推奨）。
+
 ## 方法 1: REST API（ネットワークが必要・レート制限がある）
 
 `GET /v1/files/{file_key}` や `/v1/images/{file_key}` を使う。

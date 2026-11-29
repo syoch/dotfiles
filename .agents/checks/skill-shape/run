@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Every SKILL.md is well-formed: frontmatter name == directory name, a
+# description within budget, no trigger-keyword dumping, and every
+# references/<file> mentioned in the body actually exists.
+#
+# Skills live flat: ~/.agents/skills/<name>/SKILL.md (personal) and
+# <repo>/.agents/skills/<name>/SKILL.md (project). Category folders are gone.
+set -euo pipefail
+result="${1:-}"
+root="${CHECK_ROOT:-$PWD}"
+
+fail=0
+checked=0
+
+for base in "$HOME/.agents/skills" "$root/.agents/skills"; do
+  [ -d "$base" ] || continue
+  while IFS= read -r skill; do
+    dir=$(dirname "$skill")
+    name=$(basename "$dir")
+    rel="${skill#"$base"/}"
+
+    # frontmatter block must exist
+    head -1 "$skill" | grep -qx -- '---' || {
+      echo "FAIL $rel: no frontmatter"; fail=1; continue; }
+
+    fm_name=$(sed -n '2,40s/^name:[[:space:]]*//p' "$skill" | head -1 | tr -d '"')
+    fm_desc=$(sed -n '2,40s/^description:[[:space:]]*//p' "$skill" | head -1)
+
+    [ -n "$fm_name" ] || { echo "FAIL $rel: no name in frontmatter"; fail=1; }
+    [ "$fm_name" = "$name" ] || {
+      echo "FAIL $rel: name '$fm_name' != directory '$name'"; fail=1; }
+
+    [ -n "$fm_desc" ] || { echo "FAIL $rel: no description"; fail=1; }
+    desc_len=${#fm_desc}
+    [ "$desc_len" -le 400 ] || {
+      echo "FAIL $rel: description $desc_len chars (>400)"; fail=1; }
+    printf '%s' "$fm_desc" | grep -qi 'trigger keywords' && {
+      echo "FAIL $rel: description still lists 'Trigger keywords'"; fail=1; }
+
+    # referenced files must exist
+    while IFS= read -r ref; do
+      [ -n "$ref" ] || continue
+      [ -f "$dir/$ref" ] || { echo "FAIL $rel: missing $ref"; fail=1; }
+    done < <(grep -oE 'references/[A-Za-z0-9._-]+\.md' "$skill" | sort -u)
+
+    checked=$((checked + 1))
+  done < <(find "$base" -name SKILL.md -type f 2>/dev/null)
+done
+
+[ "$checked" -gt 0 ] || { echo "no SKILL.md found"; exit 1; }
+[ "$fail" -eq 0 ] || exit 1
+
+echo "skill-shape: $checked SKILL.md OK"
+if [ -n "$result" ]; then
+  jq -n --arg n "$checked" '{message:"all SKILL.md files are well-formed", evidence:{skills:($n|tonumber)}}' > "$result"
+fi

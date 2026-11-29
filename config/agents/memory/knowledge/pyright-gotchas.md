@@ -1,5 +1,8 @@
 # pyright + venv / TYPE_CHECKING の落とし穴 (ツール汎用)
 
+## TL;DR
+pyright は `.venv/` 配下をライブラリ扱いしてエラーを出さない（false pass）ので、検証ファイルは `/tmp` 等に置き `--pythonpath <venv>/bin/python` を指定する。`if TYPE_CHECKING:` の特別扱いは `typing` から import した名前に限る。py2-only 文法はハードパースエラーになる。
+
 - **pyright は venvPath 下 (`.venv/` 内) のファイルをライブラリコード扱いしてエラーを報告しない**。
   同一内容のファイルでも `.venv/` 配下に置くと 0 errors になる = false pass。
   検証・実験ファイルはプロジェクト外 (/tmp 等) に置き、`pyright --pythonpath <venv>/bin/python <file>`

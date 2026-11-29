@@ -9,7 +9,7 @@
 set -euo pipefail
 result="${1:-}"
 root="${CHECK_ROOT:-$PWD}"
-want="agents-bridge dotfiles-tools ocdesk.model-policy roles"
+want="agents-bridge dotfiles-tools ocdesk.model-policy restart"
 
 pw=$(systemctl --user show opencode.service -p Environment --value 2>/dev/null \
   | tr ' ' '\n' | sed -n 's/^OPENCODE_SERVER_PASSWORD=//p' | head -1)

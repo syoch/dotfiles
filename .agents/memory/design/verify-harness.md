@@ -1,3 +1,7 @@
+> 2026-10-29 注記：Deck／role_send 前提の E2E・配送まわりの記述は歴史的記録
+> （`nc-venue` 削除、`role_send` 削除、`agent_role` 削除のため）。verify CLI
+> 自体の設計は有効。現行手順は skill `verify-checks` を見ること。
+
 # 検証ハーネス設計（verify） — 2026-10-18（正本）
 
 dotfiles が所有する検証ハーネス（`verify` CLI ＋ `.agents/checks/`）の設計と実装計画。

@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""outline — ファイル/ディレクトリの記号アウトラインを低トークンで出す.
+
+使い方:
+  outline PATH...            # ファイル: 記号 + 行番号
+  outline DIR                # ディレクトリ: ファイルごとの記号ダイジェスト
+  outline -n 30 FILE         # 1 ファイルあたりの最大行数
+  outline -b 300 DIR         # 全体の最大出力行数（予算）
+
+目的は「読む前に地図を得る」。全文 read の代わりにこれを見て、
+必要な行範囲だけを read する。言語は拡張子ヒューリスティックで判定する。
+"""
+import os
+import re
+import sys
+
+SKIP_DIRS = {".git", "node_modules", "dist", "build", "result", ".direnv",
+             "__pycache__", ".venv", "target", ".playwright-mcp", "session-archive"}
+
+# (拡張子, [正規表現]) — 先頭一致で記号行を拾う
+PATTERNS = {
+    "nix": [r"^\s*(?:[\w.-]+|\"[^\"]+\")\s*=", r"^\s*(?:imports|mkIf|mkMerge|mkOption)\b"],
+    "ts": [r"^\s*(?:export\s+)?(?:declare\s+)?(?:default\s+)?(?:async\s+)?(?:function|class|interface|type|enum)\s+\w+",
+           r"^\s*(?:export\s+)?(?:const|let)\s+\w+\s*[:=]",
+           r"^\s*(?:export\s+)?(?:async\s+)?\w+\s*\([^)]*\)\s*(?::\s*\w+)?\s*\{"],
+    "js": None, "tsx": None, "jsx": None, "mjs": None,
+    "py": [r"^\s*(?:async\s+)?def\s+\w+", r"^\s*class\s+\w+"],
+    "lua": [r"^\s*(?:local\s+)?function\s+[\w.:]+", r"^\s*\w+\s*=\s*function"],
+    "md": [r"^#{1,3}\s+\S"],
+    "sh": [r"^[A-Za-z_]\w*\s*\(\)", r"^\s*(?:function\s+)?[A-Za-z_]\w*\s*\(\)\s*\{"],
+    "json": [r'^\s{0,2}"[\w.$-]+"\s*:'],
+    "yaml": [r"^[A-Za-z_][\w.-]*\s*:"],
+}
+for alias in ("mts", "cts", "svelte", "astro"):
+    PATTERNS[alias] = None
+PATTERNS["tsx"] = PATTERNS["jsx"] = PATTERNS["mjs"] = PATTERNS["mts"] = PATTERNS["cts"] = PATTERNS["ts"]
+PATTERNS["js"] = PATTERNS["ts"]
+
+
+def lang_of(path):
+    return os.path.splitext(path)[1].lstrip(".").lower()
+
+
+def outline_file(path, max_lines):
+    lang = lang_of(path)
+    pats = PATTERNS.get(lang)
+    if not pats:
+        return None
+    rx = [re.compile(p) for p in pats]
+    out = []
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            for i, line in enumerate(f, 1):
+                s = line.rstrip("\n")
+                if not s.strip():
+                    continue
+                if any(r.match(s) for r in rx):
+                    if len(s) > 160:
+                        s = s[:157] + "..."
+                    out.append((i, s.rstrip()))
+                    if len(out) >= max_lines:
+                        out.append((0, "..."))
+                        break
+    except OSError as e:
+        return [(0, f"<unreadable: {e}>")]
+    return out
+
+
+def walk(root):
+    for base, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith(".git"))
+        for name in sorted(files):
+            p = os.path.join(base, name)
+            if lang_of(p) in PATTERNS:
+                yield p
+
+
+def main(argv):
+    max_lines = 40
+    budget = 400
+    paths = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "-n":
+            max_lines = int(argv[i + 1]); i += 2; continue
+        if a == "-b":
+            budget = int(argv[i + 1]); i += 2; continue
+        if a in ("-h", "--help"):
+            print(__doc__); return 0
+        paths.append(a); i += 1
+    if not paths:
+        print(__doc__); return 2
+
+    used = 0
+    for p in paths:
+        if os.path.isdir(p):
+            for f in walk(p):
+                try:
+                    st = os.stat(f)
+                except OSError:
+                    continue
+                syms = outline_file(f, max_lines) or []
+                if not syms:
+                    continue
+                head = f"{f}  ({st.st_size // 1024}K, {len(syms)} symbols)"
+                if used >= budget:
+                    print(f"\n[budget {budget} lines reached — narrow the path or raise -b]")
+                    return 0
+                print(f"\n## {head}")
+                used += 1
+                for ln, s in syms:
+                    if used >= budget:
+                        print("...")
+                        break
+                    print(f"{ln:>5}  {s}" if ln else f"{'':>5}  {s}")
+                    used += 1
+        else:
+            syms = outline_file(p, max_lines)
+            if syms is None:
+                print(f"{p}: (unsupported extension — use rg/read)", file=sys.stderr)
+                continue
+            print(f"## {p}")
+            for ln, s in syms:
+                print(f"{ln:>5}  {s}" if ln else f"{'':>5}  {s}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

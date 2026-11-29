@@ -1,3 +1,7 @@
+## TL;DR
+opencode DB の容量はセッション系 4 テーブル（`session`/`event`/`part`/`message`）が支配的で、`event` と `part` は同じ内容を二重保持する（session 削除で両方消える）。子孫集約は再帰 CTE で行い、`HAVING SUM(is_root)=1` と `depth` ガードで循環 parent_id を防ぐ。
+
+## 詳細
 opencode DB (`~/.local/share/opencode/opencode.db`) の容量解析で判明した事実（2026-10 時点、5GiB）。
 
 - セッション系テーブルは 4 つ: `session`, `event`(aggregate_id=session id), `part`, `message`。event と part は**同じ内容を二重保持** (event 1.4GiB / part 470MiB)。session 削除で両方消えるので、event だけで容量推定すると低く出る。

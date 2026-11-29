@@ -1,3 +1,7 @@
+## TL;DR
+ジョブレベルの `env:` では `runner` コンテキストが使えない（`github.workspace` で代用）。ワークフロー検証は `actionlint` で行う。「計測はできたが判定が成立しない」状態は 1 ジョブで `continue-on-error` + `PIPESTATUS` により表す。
+
+## 詳細
 GitHub Actions のコンテキストは使える場所が決まっている。
 
 - **ジョブレベルの `env:` では `runner` コンテキストが使えない**（使えるのは `github` / `inputs` / `matrix` / `needs` / `secrets` / `strategy` / `vars`）。`${{ runner.temp }}` を書くと「This run likely failed because of a workflow file issue.」で 0 秒失敗し、`pull_request` の run が作られない。

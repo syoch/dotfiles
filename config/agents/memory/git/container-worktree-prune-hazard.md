@@ -1,6 +1,9 @@
 # コンテナ内で `git worktree prune` を実行すると、/tmp 配下の全 worktree 管理情報が消滅する
 
-## 事象（2026-10-04、procon リポジトリで実測）
+## TL;DR
+コンテナ内で `git worktree prune` を実行すると `.git/worktrees/*/` の管理情報が全滅する（作業ツリーは無傷）。原因は worktree 管理情報が絶対パスを保持し、コンテナから `/tmp` の worktree が見えないため。対策は bot の repo mount を `:ro` にする・prompt で prune/clean/gc を明示禁止・worktree を非 tmpfs に置くこと。
+
+## 事象
 
 pr-review-bot のコンテナ内 opencode エージェントが
 `git worktree remove --force /tmp/pr-review-106 && git worktree prune` を実行したところ、

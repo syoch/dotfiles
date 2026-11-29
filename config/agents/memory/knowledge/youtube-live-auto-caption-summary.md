@@ -5,6 +5,9 @@ description: Use when summarizing a long YouTube live stream (conference talk, p
 
 # YouTube ライブ配信の字幕から要約を作る
 
+## TL;DR
+長時間の YouTube ライブ配信は、手動字幕と自動字幕を分けて取得し（本文は自動字幕側の `ja-orig` にあることが多い）、逐語録化して発表/質疑の区間を切り、公式資料 PDF で発表順・所属を裏取りして要約する。ASR をそのまま貼らず、固有名詞は名簿と照合する。
+
 ## いつ使う
 - 長時間（1時間超）の YouTube ライブ配信（カンファレンス、発表セッション、質疑応答つき発表）を要約・解析したい時。
 - 音声を聞く代わりに字幕を一次情報として使いたい時。

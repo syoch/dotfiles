@@ -58,3 +58,17 @@ Encrypted: `components/host/syoch-nix/secrets.yaml`, `components/host/sv01/secre
 - sv01 is accessed via Tailscale IP `100.96.100.1`, not hostname
 - Portal service config is in sv01 secrets (`portal-config`), not in this repo directly
 - `portal_backup_*.tar.gz` at repo root is a test artifact for Obtainium integration tests
+
+## Background processes
+
+- 長命プロセス（dev server・ビルド監視など）は `shell` ツールの background 実行を使う
+- **opencode の再起動を跨いで残したい場合だけ** `systemd-run --user --collect --unit=<name>` で切り離す
+  （HM switch と同じ理由：systemd の既定 KillMode=control-group で cgroup ごと殺されるため）
+- 出力は `/home/syoch/.local/share/opencode/shell/<hash>/sh_*.out` に落ちる。`tail -f` で追える
+
+## opencode ハーネスを編集するとき（プロンプトキャッシュ）
+
+- AGENTS.md・skill の description・agent 定義・ツール定義は**プロンプトの先頭**。変えると次の step が全額再読になる
+- 変更は**1 セッション 1 回にまとめる**。大きく育ったコンテキストの末尾でやらない
+  （費用はコンテキスト長に比例：350k なら 350k、57k なら 57k）
+- 計測プローブは**使い捨てセッション**で回す（履歴が要らないので prefix が小さい）
