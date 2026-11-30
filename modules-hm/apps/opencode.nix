@@ -152,6 +152,14 @@ in
       enable = true;
       package = cfg.package;
       settings = {
+        experimental.subagent_depth = 3;
+        agents.general.permissions = [
+          {
+            action = "subagent";
+            resource = "*";
+            effect = "allow";
+          }
+        ];
         permission = {
           webfetch = "allow";
           websearch = "allow";
