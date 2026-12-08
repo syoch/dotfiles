@@ -4,6 +4,6 @@
     ./wezterm.nix
     ./firefox.nix
     ./obs-studio.nix
-    ./opencode.nix
+    ./opencode
   ];
 }

@@ -1,0 +1,19 @@
+{
+  "name": "opencode-memory-plugin",
+  "version": "1.0.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "dist"
+  ],
+  "dependencies": {
+    "@opencode/plugin": "^2.4.3",
+    "effect": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11"
+  }
+}
