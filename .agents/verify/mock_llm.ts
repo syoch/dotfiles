@@ -83,8 +83,8 @@ Bun.serve({
     } catch {}
     // Auxiliary calls (session titles) must not consume the script: reply with a
     // plain string and leave the scenario untouched.
-    const first = body?.messages?.[0]?.content
-    const isTitle = typeof first === "string" && /title generator/i.test(first)
+    const allText = (body?.messages ?? []).map((m: any) => (typeof m?.content === "string" ? m.content : "")).join("\n")
+    const isTitle = /title generator|You name conversations|Reply with only the title/i.test(allText)
     // Route parent vs child by the session header opencode sends. The first
     // session seen is the parent; title calls never register a session.
     // NOTE: a background child's own chat/completions request carries the
