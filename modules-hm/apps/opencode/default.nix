@@ -153,6 +153,8 @@ in
       package = cfg.package;
       settings = {
         experimental.subagent_depth = 3;
+        experimental.full_codemode = true;
+        experimental.codemode_repl = true;
         agents.general.permissions = [
           {
             action = "subagent";
