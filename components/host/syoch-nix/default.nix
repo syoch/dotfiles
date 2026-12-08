@@ -180,7 +180,7 @@
     access_log /var/log/nginx/access.log main;
 
   '';
-  networking.firewall.trustedInterfaces = ["agent-mcp"];
+  networking.firewall.trustedInterfaces = [ "agent-mcp" ];
 
   sops.secrets."acme-env" = {
     owner = "root";
@@ -198,47 +198,50 @@
     ssl = "dns-01";
     upstream = "http://127.0.0.1:12002";
   };
-  environment.systemPackages = with pkgs; [
-    wget
-    jq
-    ruff
-    python314
-    gnumake
-    ghq
-    binwalk
-    nixfmt
-    brightnessctl
-    hexyl
-    fastfetch
-    ddcutil
-    netdiscover
-    displaylink
-    socat
-    file
-    ffmpeg
-    keepassxc
-    cifs-utils
-    wshowkeys
-    tetrio-desktop
-    techmino
-    ntfs3g
-    tcpdump
-    dnsutils
-    lsof
+
+  environment.systemPackages = [
+    pkgs.wget
+    pkgs.jq
+    pkgs.ruff
+    pkgs.python314
+    pkgs.gnumake
+    pkgs.ghq
+    pkgs.binwalk
+    pkgs.nixfmt
+    pkgs.brightnessctl
+    pkgs.hexyl
+    pkgs.fastfetch
+    pkgs.ddcutil
+    pkgs.netdiscover
+    pkgs.displaylink
+    pkgs.socat
+    pkgs.file
+    pkgs.ffmpeg
+    pkgs.keepassxc
+    pkgs.cifs-utils
+    pkgs.wshowkeys
+    pkgs.unstable.tetrio-desktop
+    pkgs.techmino
+    pkgs.ntfs3g
+    pkgs.tcpdump
+    pkgs.dnsutils
+    pkgs.lsof
+    pkgs.ripgrep
+    pkgs.davfs2
   ];
 
   services.avahi = {
-  enable = true;
-  nssmdns4 = true;
-  openFirewall = true;
-};
+    enable = true;
+    nssmdns4 = true;
+    openFirewall = true;
+  };
 
-services.printing = {
-  enable = true;
-  drivers = with pkgs; [
-    cups-filters
-    cups-browsed
-  ];
-};
+  services.printing = {
+    enable = true;
+    drivers = with pkgs; [
+      cups-filters
+      cups-browsed
+    ];
+  };
 
 }

@@ -26,12 +26,4 @@
     "/nnctrobo.internal/127.0.0.53#5053"
   ];
 
-  networking.hosts."10.50.10.1" = [
-    "sv01.nnctrobo.internal"
-    "id.nnctrobo.internal"
-    "nextcloud.nnctrobo.internal"
-    "nextcloud-wb.nnctrobo.internal"
-    "smb.nnctrobo.internal"
-    "luminary.nnctrobo.internal"
-  ];
 }

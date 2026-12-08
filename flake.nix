@@ -72,15 +72,17 @@
           ];
         overlays = [
           openchamber.overlays.default
-          (final: prev: {
+          (final: prev: rec {
             unstable = import nixpkgs-unstable {
               inherit (final) system;
               config.allowUnfreePredicate =
                 pkg:
                 builtins.elem (pkgs.lib.getName pkg) [
                   "vscode"
+                  "tetrio-desktop"
                 ];
             };
+            libreoffice = unstable.libreoffice;
 
             # Use the exact OpenCode CLI pinned by the openchamber flake
             # (v2.4.2), so OpenChamber and the host share one build.
@@ -165,16 +167,6 @@
 
         home-manager-path = home-manager-2511.outPath;
       };
-
-      # Minimal configuration for initial bootstrap (sshd only).
-      # Used to bring up SSH access on a fresh phone, before deploying the full p30t config.
-      nixOnDroidConfigurations.initial = nix-on-droid.lib.nixOnDroidConfiguration {
-        pkgs = import nixpkgs-2511 { system = "aarch64-linux"; };
-        modules = [
-          ./components/droid/initial
-        ];
-        home-manager-path = home-manager-2511.outPath;
-      };
       packages.x86_64-linux.opencode2 = pkgs.opencode2;
       packages.x86_64-linux.openchamber = pkgs.openchamber;
       packages.x86_64-linux.verify = pkgs.verify;
@@ -237,15 +229,10 @@
           pkgs.nix-output-monitor
           pkgs.home-manager
           pkgs.nix-tree
-          pkgs.nix-du
           pkgs.ncdu
           pkgs.unzip
           pkgs.wireshark
-          pkgs.bun
-          pkgs.android-tools
-          pkgs.scrcpy
-          pkgs.apache-directory-studio
-          nix-on-droid.packages.x86_64-linux.nix-on-droid
+          pkgs.nodejs
           pkgs.ripgrep
         ];
       };

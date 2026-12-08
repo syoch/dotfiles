@@ -8,7 +8,7 @@
     ./secrets.nix
     ./cloudflared.nix
     ./nnctrobo.nix
-    ./services/collabora.nix
+    # ./services/collabora.nix
     ./services/openldap.nix
     ./services/nextcloud.nix
     ./services/pgsql.nix
@@ -47,8 +47,11 @@
     downstream.prefixLength = 16;
     downstream.dhcpRangeStart = "10.42.100.0";
     downstream.dhcpRangeEnd = "10.42.200.0";
-    extraForwardableInterfaces = [ "wg-vpn" ];
+    extraForwardableInterfaces = [ "wg-vpn" "br-procon" ];
   };
+  networking.firewall.extraForwardRules = ''
+    iifname br-procon oifname enp0s31f6 accept
+  '';
 
   services.dnsmasq = {
     enable = true;
@@ -63,13 +66,13 @@
     "10.42.0.1" = [
       "${config.networking.hostName}.${config.servers.domain}"
       config.servers.hosts."nextcloud".fqdn
-      config.servers.hosts."collabora".fqdn
+      # config.servers.hosts."collabora".fqdn 
       config.servers.hosts."portal".fqdn
       "db.${config.servers.domain}"
     ];
+    "172.18.0.2" = ["procon.syoch.org"];
     "100.96.128.3" = [
       "laptop.syoch.org"
-      "z-procon-main.syoch.org"
       "opencode.syoch.org"
       "code.syoch.org"
     ];
@@ -141,13 +144,22 @@
     neovim
     wget
     podman
-
     git
     git-lfs
     jq
+    qemu_kvm OVMF e2fsprogs
   ];
 
   fonts.packages = with pkgs; [
     noto-fonts-cjk-sans
   ];
+
+  networking.firewall.trustedInterfaces = ["br-procon"];
+  security.sudo = {
+    enable = true;
+    extraRules = [{
+      commands = [{command = "ALL"; options=["NOPASSWD"]; }];
+      users = ["wheel"];
+    }];
+  };
 }
