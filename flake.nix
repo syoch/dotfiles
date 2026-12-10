@@ -32,10 +32,6 @@
 
   inputs.syoch-infra.url = "github:syoch/infrastructure";
 
-  # ocdesk: opencode model control plane (catalog + per-project policy) and the
-  # free-fallback opencode plugin, consumed as a flake (packages + HM module).
-  inputs.ocdesk.url = "github:syoch/ocdesk";
-
   inputs.vscode-server.url = "github:nix-community/nixos-vscode-server";
 
   # openchamber / opencode 2.x are consumed as upstream release artefacts
@@ -94,20 +90,6 @@
             };
             verify = final.callPackage ./packages/verify { };
             pipeasio = final.callPackage ./packages/pipeasio { };
-
-            # ocdesk's free-fallback plugin for OpenCode V2. The ocdesk HM module
-            # still bundles the V1 plugin.ts; V2 plugins use a different API, so
-            # bundle plugin.v2.ts here (with @opencode/plugin left external — V2
-            # provides that module at runtime) and point services.ocdesk at it.
-            free-fallback-v2 =
-              final.runCommand "free-fallback-v2.ts"
-                {
-                  nativeBuildInputs = [ final.bun ];
-                }
-                ''
-                  bun build ${inputs.ocdesk}/integrations/opencode-free-fallback/plugin.v2.ts \
-                    --target=bun --external @opencode/plugin --outfile=$out
-                '';
           })
         ];
       };

@@ -68,13 +68,12 @@ CREATE INDEX runs_repo_name_ts ON runs(repo, name, ts DESC);
 - `packages/verify.nix`（`writeShellApplication`）＋ `packages/verify/verify.ts`（bun＋`bun:sqlite`）。flake overlay `verify` ＋ `packages.x86_64-linux.verify`。
 - HM: `modules-hm/apps/opencode.nix` に `hm-module.opencode.verify.{enable,package}`、`components/home/syoch/default.nix` で enable → `home.packages` 経由で `~/.local/bin/verify`。**Makefile ターゲットは作らない**（CLI が PATH にあり、`make verify ARGS=…` は `verify …` より不便な薄い別名にすぎないため）。
 - runner がチェックへ渡す PATH ＝ wrapper の `runtimeInputs`（bash/bun/sqlite/jq/curl/git/flock/coreutils/sed/grep/findutils/nix/systemd）。**チェック側は依存を持たない**（追加は `packages/verify.nix` の runtimeInputs に足す）。
-- dotfiles の checks 5 本: `plugin-load` / `roles` / `nextcloud-auth` / `ocdesk-catalog` / `nix-parse`。実測 `verify: nextcloud-auth=pass nix-parse=pass ocdesk-catalog=pass plugin-load=pass roles=pass`（0.85s, .nix 73 ファイル）。
+- dotfiles の checks 4 本: `plugin-load` / `roles` / `nextcloud-auth` / `nix-parse`。実測 `verify: nextcloud-auth=pass nix-parse=pass plugin-load=pass roles=pass`（0.85s, .nix 73 ファイル）。
 - 検証: 一時フィクスチャで pass/fail/skip(77)/`slow`(--all)/`exclusive`(flock 競合→skip)/`-j`/`status`/`status --failed`/`log`/`history`/`show` を確認。
 
 ## 実測で判明した前提（チェックを書くとき必須）
-- **`/api/plugin` は `?directory=<repo root>` が必須**（無指定だと `data: []`）。local plugin の id は `agents-bridge` / `dotfiles-tools` / `roles` / `ocdesk.model-policy`（＝ ocdesk の free-fallback）。`source.type == "local"` で絞る。
+- **`/api/plugin` は `?directory=<repo root>` が必須**（無指定だと `data: []`）。local plugin の id は `agents-bridge` / `dotfiles-tools` / `roles`。`source.type == "local"` で絞る。
 - opencode サーバのパスワード: `systemctl --user show opencode.service -p Environment --value`（**`--value` 必須**。付けないと `Environment=` が前置され parse を誤る）。未取得はサービス停止とみなし skip(77)。
-- ocdesk catalog: `{models:[{model_id,name,provider_id,variants}], default:{provider→model}, synced_at:<ms epoch>}`。
 - `agent_role`: 16 行 / 6 論理プロジェクト（dotfiles 3, procon 9, kumo, iwara-rev, circuitmaker2, esp32-wifi-oss）。
 - Nix は **git 追跡ファイルしか見ない**ため、新規チェック/derivation は `git add` してから build/eval する。
 

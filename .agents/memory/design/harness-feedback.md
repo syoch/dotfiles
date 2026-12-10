@@ -131,13 +131,13 @@ measured: (Measure → Done のときに comment で追記)
 ## board 5 → board 10 移行（2026-10-21）
 
 「dotfiles tasks」board 5 のカード 29 枚を、ハーネス関連 26 枚（board 10 へ）と
-dotfiles/ocdesk 固有 3 枚（#73 #75 #76、board 5 に残す）に分けた。
+dotfiles 固有 3 枚（#73 #75 #76、board 5 に残す）に分けた。
 
 移行は「複製 + コメントで pointer + 元カードを Done へ」:
 - 複製先の description: 元 description + `moved-from: dotfiles tasks board 5, card N`
 - 元カードには `moved-to: Agent Harness board 10, card N` のコメント
 - 元コメントは `[moved from board5 #N by <actor> <date>]` を付けて複製先へ
-- board 5 の残存カード: #73（ocdesk issue）、#75（ocdesk flake）、#76（ocdesk deploy）
+- board 5 の残存カード: #73 #75 #76
 - テーマカード（#111–#117）は各項目の展開先（#126–#152）をコメントで参照
 
 移行は冪等（タイトル一致で再利用）なので、再実行しても複製は増えない。

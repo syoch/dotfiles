@@ -6,7 +6,7 @@ description: Use when wiring a custom OpenAI-compatible endpoint into opencode, 
 # Add a custom OpenAI-compatible endpoint to opencode
 
 ## When to use
-- Wiring a local router/proxy/mock (e.g. ocdesk) into opencode.
+- Wiring a local router/proxy/mock into opencode.
 - opencode "works" but prints nothing, or errors `unauthorized` / parse errors.
 - Calling opencode.ai Console/Go inference endpoints directly.
 - Reasoning about opencode's free/stealth models.

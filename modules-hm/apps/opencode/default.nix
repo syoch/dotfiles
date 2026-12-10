@@ -64,26 +64,6 @@ in
       '';
     };
 
-    free-fallback = {
-      enable = mkEnableOption ''
-        wire the opencode service to the ocdesk free-fallback control plane by
-        exporting OCDESK_URL. The plugin file itself is placed by ocdesk's own
-        home-manager module (services.ocdesk). The plugin tries the free/stealth
-        opencode.ai models first and, when the free tier is exhausted, switches
-        the session to the paid model ocdesk serves; it returns to free when the
-        tier recovers.
-      '';
-
-      ocdeskUrl = mkOption {
-        type = types.str;
-        default = "http://127.0.0.1:12001";
-        description = ''
-          ocdesk base URL the free-fallback plugin uses for policy lookup and
-          event reporting (exported to the opencode service as OCDESK_URL).
-        '';
-      };
-    };
-
     serverPassword = mkOption {
       type = types.str;
       default = "HVSetRjgsqIV9ttSIKCGDPKiF8dGreBf";
@@ -326,13 +306,9 @@ in
       # therefore a protocol requirement, not the security boundary. If the
       # direct path ever becomes reachable by an untrusted network, move this
       # to sops and stop committing it.
-      #
-      # The free-fallback plugin reads OCDESK_URL for policy lookup + event
-      # reporting; without it the plugin still works from its built-in policy.
       Service.Environment = [
         "OPENCODE_SERVER_PASSWORD=${cfg.serverPassword}"
-      ]
-      ++ lib.optional cfg.free-fallback.enable "OCDESK_URL=${cfg.free-fallback.ocdeskUrl}";
+      ];
       Install.WantedBy = [ "default.target" ];
     };
 

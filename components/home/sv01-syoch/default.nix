@@ -1,7 +1,5 @@
 {
   pkgs,
-  config,
-  inputs,
   ...
 }:
 {
@@ -10,18 +8,6 @@
   home.stateVersion = "25.05";
 
   programs.home-manager.enable = true;
-
-  imports = [
-    inputs.ocdesk.homeManagerModules.ocdesk
-  ];
-
-  services.ocdesk = {
-    enable = true;
-    opencodeDb = "${config.home.homeDirectory}/.local/share/opencode/opencode.db";
-    # OpenCode V2 needs the V2 plugin implementation; the ocdesk module default
-    # still bundles the V1 plugin.ts. Point it at the V2 bundle.
-    plugin.package = pkgs.free-fallback-v2;
-  };
 
   nix.settings.allow-import-from-derivation = true;
 
@@ -35,7 +21,6 @@
   hm-module.opencode.lead-agent.enable = true;
   hm-module.opencode.memory-tool.enable = true;
   hm-module.opencode.global-agents.enable = true;
-  hm-module.opencode.free-fallback.enable = true;
   hm-module.opencode.verify.enable = true;
 
   hm-module.zsh.enable = true;

@@ -352,22 +352,6 @@
     },
     "nixpkgs_4": {
       "locked": {
-        "lastModified": 1792125868,
-        "narHash": "sha256-TMcJP8fy0Hb/JZi1hpy4SRVN1obH6/eP+au6cSRBUcE=",
-        "owner": "nixos",
-        "repo": "nixpkgs",
-        "rev": "dfcef3e68e8e014f9508786f651c703bc0d016c0",
-        "type": "github"
-      },
-      "original": {
-        "owner": "nixos",
-        "ref": "release-26.05",
-        "repo": "nixpkgs",
-        "type": "github"
-      }
-    },
-    "nixpkgs_5": {
-      "locked": {
         "lastModified": 1748026580,
         "narHash": "sha256-rWtXrcIzU5wm/C8F9LWvUfBGu5U5E7cFzPYT1pHIJaQ=",
         "owner": "NixOS",
@@ -436,24 +420,6 @@
         "type": "gitlab"
       }
     },
-    "ocdesk": {
-      "inputs": {
-        "nixpkgs": "nixpkgs_4"
-      },
-      "locked": {
-        "lastModified": 1793763721,
-        "narHash": "sha256-OXJdRDXVy2plfHeqrkZqC7qngOuFrw8mEHCtvTilF7Y=",
-        "owner": "syoch",
-        "repo": "ocdesk",
-        "rev": "53b41cb3d0b09c4671ebde5a933a9028f6e1f4ca",
-        "type": "github"
-      },
-      "original": {
-        "owner": "syoch",
-        "repo": "ocdesk",
-        "type": "github"
-      }
-    },
     "root": {
       "inputs": {
         "ags": "ags",
@@ -465,7 +431,6 @@
         "nixpkgs": "nixpkgs_3",
         "nixpkgs-2511": "nixpkgs-2511",
         "nixpkgs-unstable": "nixpkgs-unstable",
-        "ocdesk": "ocdesk",
         "sops-nix": "sops-nix",
         "syoch-infra": "syoch-infra",
         "vscode-server": "vscode-server"
@@ -510,7 +475,7 @@
     "syoch-infra": {
       "inputs": {
         "flake-utils": "flake-utils",
-        "nixpkgs": "nixpkgs_5"
+        "nixpkgs": "nixpkgs_4"
       },
       "locked": {
         "lastModified": 1794565886,

@@ -52,11 +52,7 @@ talk-post POSTING_TOOLS match must use the underscore names.
   so the V1 modules are reused unchanged.
 - `modules-hm/apps/opencode.nix`: service ExecStart `web`→`serve`; the `~/.config/opencode/tools/*.ts`
   symlinks are GONE (V2 ignores them); plugin symlinks point at the .v2.ts sources.
-- free-fallback: the ocdesk HM module still bundles the V1 plugin.ts, so the dotfiles overlay builds
-  `pkgs.free-fallback-v2` from `inputs.ocdesk` (`bun build ... --external @opencode/plugin`) and
-  `services.ocdesk.plugin.package` points at it (no ocdesk push needed; the pinned ocdesk rev already
-  contains plugin.v2.ts).
-- Verified on the live service: all four plugins load with no warnings; the model sees all 23 custom
+- Verified on the live service: all three plugins load with no warnings; the model sees all 23 custom
   tools directly and `agents_categories` executes correctly.
 
 ## Pre-existing bug found (not a port issue)
@@ -75,9 +71,9 @@ correct).
 
 ## Live verification on the migrated host (2026-10-17, opencode v2.0.32)
 Deployment state after the user migrated the binary:
-- `~/.config/opencode/plugins/{talk-post,agents-bridge,free-fallback,tools.v2}.ts` all V2 files
-  (talk-post.ts -> talk-post.v2.ts, agents-bridge.ts -> agents-bridge.v2.ts, free-fallback.ts ->
-  ocdesk `free-fallback-v2.ts` via services.ocdesk, tools.v2.ts -> registers every custom tool).
+- `~/.config/opencode/plugins/{talk-post,agents-bridge,tools.v2}.ts` all V2 files
+  (talk-post.ts -> talk-post.v2.ts, agents-bridge.ts -> agents-bridge.v2.ts, tools.v2.ts ->
+  registers every custom tool).
 - service ExecStart changed `opencode web` -> `opencode serve` (V2 renamed the server command;
   `web --hostname` fails with "Unrecognized flag").
 

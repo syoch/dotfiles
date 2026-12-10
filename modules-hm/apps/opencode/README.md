@@ -13,7 +13,6 @@ auto-generated from tool-call patterns.
 | `design-agent` | Consult-only primary agent for design discussions |
 | `memory-tool` | Long-term memory tools at project/global scope |
 | `global-agents` | Global behavioral rules file (`AGENTS.md`) |
-| `free-fallback` | Export `OCDESK_URL` to the opencode service so the ocdesk free-fallback plugin can reach the control plane |
 | `openchamber` | OpenChamber web UI as a systemd user service (prebuilt npm tarball), runs its bundled OpenCode server on port 12002 |
 
 ## What's enabled
@@ -41,8 +40,8 @@ are registered on a domain (`ctx.session.hook("context", …)` instead of
 longer discovered.
 
 - **Plugins** (all V2): `agents-bridge.v2.ts` (the compaction "Memory
-  Candidates" instruction), `roles.v2.ts` (role registry + role-to-role
-  delivery), and the ocdesk `free-fallback` bundle.
+  Candidates" instruction) and `roles.v2.ts` (role registry + role-to-role
+  delivery).
 - **Tools**: `tools.v2.ts` registers every custom tool through
   `ctx.tool.transform(editor => editor.add({…}))`. A registered tool is
   Code-Mode-only unless it sets `options: { codemode: false }`, which these do
@@ -162,45 +161,6 @@ catalog (reusable procedures) — memory holds **context/knowledge** notes.
   into `<scope>/.agents/skills/<name>/SKILL.md` directly, then verify it is
   reproducible and passes `verify skill-shape`.
 
-## Free-tier fallback plugin
-
-`free-fallback.ts` is the **ocdesk V2 plugin** (`plugin.v2.ts`), bundled by
-dotfiles' flake as the `free-fallback-v2` package (with `@opencode/plugin` left
-external — V2 provides that module at runtime) and placed at
-`~/.config/opencode/plugins/free-fallback.ts` by ocdesk's own home-manager
-module (`services.ocdesk`, imported in `components/home/syoch/default.nix`,
-`plugin.package = pkgs.free-fallback-v2`). It tries the free/stealth
-opencode.ai models first and, when the free tier is exhausted, switches the
-session to the paid model ocdesk serves; it returns to free when the tier
-recovers.
-
-- **Why a plugin**: opencode.ai's `*-free` models reject every non-opencode
-  client (curl / bun / `@opencode/sdk` / the ocdesk proxy) with `403
-  FreeTierError`; only the opencode app passes the gate, so the switch must run
-  in-process.
-- **Free → paid** (`ctx.session.hook("retry")`): on a free-tier error the hook
-  sets `event.decision = { retry: false }` and switches the *session model* with
-  `ctx.session.switchModel(...)` — V2 exposes a real model switch, so the change
-  is sticky (the V1 abort+replay fallback is gone).
-- **Paid → free** (`ctx.session.hook("prompt")`): after a backoff the next user
-  turn probes the free models with `ctx.generate.text` (a transient generation,
-  no throwaway session) and switches back to the first that answers.
-- **Backoff**: 5 min base, doubling per attempt, capped at 30 min.
-- **ocdesk contract (V2)**: policy `GET {ocdeskUrl}/api/free-fallback/policy`,
-  events `POST {ocdeskUrl}/api/free-fallback/events` — best-effort, with a
-  built-in default policy when ocdesk is unreachable.
-- **ocdesk server + plugin placement**: `services.ocdesk` (ocdesk's HM module)
-  runs the control plane and places the plugin file. dotfiles' opencode module
-  only exports `OCDESK_URL` (default `http://127.0.0.1:12001`,
-  `hm-module.opencode.free-fallback.ocdeskUrl`) to the opencode service;
-  `OCDESK_TOKEN` and `OCDESK_FREE_FALLBACK` (inline policy JSON) are also read
-  from the environment. V2 delivers plugin options through a `plugins` config
-  entry, but this plugin is a discovered local file, so configure via env or the
-  ocdesk policy endpoint.
-- The paid leg needs the `ocdesk` provider (`provider.ocdesk`, `baseURL` with
-  `/v1`). The offline test harness (`test/`) stays in ocdesk because it depends
-  on ocdesk's server source.
-
 ## OpenChamber (second web UI)
 
 OpenChamber comes from the published npm tarball `@openchamber/web`
@@ -315,7 +275,6 @@ hm-module.opencode.agents.enable = false;
 - `modules-hm/apps/opencode/tools.v2.ts` - V2 plugin: registers every custom tool
 - `modules-hm/apps/opencode/memory.ts`, `tools/*.ts` - tool implementations imported by `tools.v2.ts`
 - `modules-hm/apps/opencode/restart.v2.ts` - V2 plugin: server restart with resume
-- `free-fallback.ts` (at `~/.config/opencode/plugins/`) - the ocdesk V2 plugin, bundled by `flake.nix` and placed by ocdesk's home-manager module, not a file in this repo
 - `modules-hm/apps/opencode/AGENTS.global.md` - global behavioral rules
 - `config/agents/**` - user-scope catalog (~/.agents)
 - `packages/opencode-prebuilt`, `packages/openchamber-prebuilt` - the prebuilt

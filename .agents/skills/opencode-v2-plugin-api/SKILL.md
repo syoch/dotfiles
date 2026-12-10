@@ -93,6 +93,6 @@ tier-wide, not per model, or you burn a doomed turn per model; export **only**
   against it with `opencode run --server http://127.0.0.1:N -s <session> …`:
   `--standalone` is one-shot and does not persist the session.
 - To keep a broken plugin out of the way during a probe, disable it via its own
-  env kill-switch (e.g. `OCDESK_FREE_FALLBACK='{"enabled":false}'`) instead of
+  env kill-switch (e.g. `PLUGIN_KILL_SWITCH='{"enabled":false}'`) instead of
   editing `~/.config/opencode/plugins/` — the shared server serves your own
   agent session from that directory.
