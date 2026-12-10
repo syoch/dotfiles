@@ -15,6 +15,13 @@
   gnutar,
   bzip2,
   opencode2,
+  # Read-only: nix/versions.json is the single place the bump script edits.
+  # Overridable so the bump tooling can build against a scratch copy while it
+  # is still determining the dependency hash.
+  versionsFile ? ../../nix/versions.json,
+  # Same reason: the bump tooling builds the dependency tree from the lockfile
+  # it has just generated, before that lockfile is written into the tree.
+  bunLockFile ? ./bun.lock,
 }:
 
 # OpenChamber web server from the published npm tarball.
@@ -28,17 +35,19 @@
 # (nixos-26.05's 1.3.13 starts the server, then dies with "Out of memory:
 # BigInt generated from this operation is too big").
 let
-  version = "2.9.1";
+  versions = builtins.fromJSON (builtins.readFile versionsFile);
+  openchamber = versions.openchamber;
+  version = openchamber.version;
 
   src = fetchurl {
-    url = "https://registry.npmjs.org/@openchamber/web/-/web-${version}.tgz";
-    hash = "sha256-F7XyrHilPD/iDI3RqR+73FNQ+zh8H148x1ZShGnwvk4=";
+    inherit (openchamber) url hash;
   };
 
   # bun.lock was generated from this tarball's package.json and is what keeps
   # the dependency tree identical across rebuilds; without it a publish in any
   # "^" range would change node_modules and break the fixed output hash.
-  # Regenerate with: bun install --production --lockfile-only
+  # Both it and outputHash are written by scripts/bump/apply; regenerate by
+  # hand with: bun install --production --lockfile-only
   bunDeps = stdenv.mkDerivation {
     pname = "openchamber-web-deps";
     inherit version src;
@@ -47,14 +56,14 @@ let
 
     outputHashMode = "recursive";
     outputHashAlgo = "sha256";
-    outputHash = "sha256-EkEnUbpLE0jq87MVSmeAVr5H7P4JZnJVDW43PjR+KLU=";
+    outputHash = openchamber.depsHash;
 
     dontConfigure = true;
     dontFixup = true;
 
     buildPhase = ''
       runHook preBuild
-      cp ${./bun.lock} bun.lock
+      cp ${bunLockFile} bun.lock
       export HOME="$TMPDIR"
       export BUN_INSTALL_CACHE_DIR="$TMPDIR/bun-cache"
       # --ignore-scripts: native addons (node-pty, @parcel/watcher, sherpa-onnx,
@@ -132,7 +141,9 @@ stdenv.mkDerivation {
     runHook postInstall
   '';
 
-  passthru = { inherit bunDeps; };
+  # bunDeps for the bump tooling; bun so scripts/bump resolves locks with the
+  # same Bun the package builds with (the lockfile format follows it).
+  passthru = { inherit bunDeps bun; };
 
   doInstallCheck = true;
   installCheckPhase = ''

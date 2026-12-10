@@ -1,0 +1,196 @@
+# .github/workflows/bump.yml
+# One nightly job: resolve the upstream versions, write them into the tree,
+# build and verify, and only then open the pull request.
+#
+# The notification is the pull request itself: opening one is what the
+# repository webhook turns into Discord's "Pull request opened: #N ...". A run
+# that fails at any point opens nothing, so nothing is announced; the branch
+# and the red run are what is left to look at.
+name: bump
+
+on:
+  schedule:
+    - cron: "0 21 * * *" # 06:00 JST
+  workflow_dispatch:
+    inputs:
+      allow_opencode_ahead:
+        description: "openchamber が pin していない opencode も候補にする"
+        type: boolean
+        default: false
+      dry_run:
+        description: "push も PR 作成もしない（解決・適用・ビルドまで）"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write      # bump ブランチの push
+  pull-requests: write # PR の作成・本文更新
+
+concurrency:
+  group: bump
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  bump:
+    if: github.repository == 'syoch/dotfiles'
+    # 解決・FOD ハッシュ・ビルドで数分。暴走したときのための上限。
+    timeout-minutes: 60
+    runs-on: ubuntu-24.04
+    env:
+      BRANCH: chore/bump-opencode-openchamber
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      # skipPush: ビルドが通ったパスだけを push する（壊れたものは載せない）。
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+        with:
+          name: syoch
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          skipPush: true
+
+      # 版の解決だけ。hash は nix store prefetch-file で取り、store を温める。
+      # bun.lock はビルドと同じ Bun（flake の unstable.bun）で作る。
+      - name: Resolve upstream versions
+        id: resolve
+        env:
+          ALLOW_AHEAD: ${{ inputs.allow_opencode_ahead }}
+        run: |
+          # runner.temp は job の env では使えないので、ここで後続ステップへ渡す
+          WORK="${RUNNER_TEMP}/bump"
+          echo "WORK=${WORK}" >> "$GITHUB_ENV"
+          mkdir -p "$WORK"
+          args=(--current nix/versions.json --out "$WORK/plan.json")
+          if [ "$ALLOW_AHEAD" = "true" ]; then
+            args+=(--allow-opencode-ahead)
+          fi
+          bun="$(nix build --no-link --print-out-paths .#openchamber.passthru.bun)/bin/bun"
+          scripts/bump/resolve "${args[@]}" --bun "$bun"
+          jq . "$WORK/plan.json"
+          echo "changed=$(jq -r .changed "$WORK/plan.json")" >> "$GITHUB_OUTPUT"
+
+      - name: Nothing to do (no branch, no PR, no notification)
+        if: steps.resolve.outputs.changed != 'true'
+        run: echo 'upstream is unchanged; stopping here'
+
+      # 失敗しても「PR は作らない」だけで済むよう、適用はブランチに閉じ込める。
+      - name: Apply to nix/versions.json and bun.lock
+        if: steps.resolve.outputs.changed == 'true'
+        run: |
+          scripts/bump/apply --plan "$WORK/plan.json" --file nix/versions.json
+          git --no-pager diff --stat
+          git --no-pager diff -- nix/versions.json
+
+      - name: Commit and push the bump branch
+        if: steps.resolve.outputs.changed == 'true' && inputs.dry_run != true
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git add nix/versions.json packages/openchamber-prebuilt/bun.lock
+          git commit -m "$(jq -r .commitMessage "$WORK/plan.json")"
+          gh auth setup-git
+          # 同じブランチの open PR があっても、ここでは push だけ。PR の作成は
+          # ビルドが通ったあと（下）で、そちらが通知になる。
+          git push --force origin "$BRANCH"
+
+      - name: Build and verify
+        id: build
+        if: steps.resolve.outputs.changed == 'true'
+        run: |
+          start=$(date +%s)
+          oc="$(nix build --no-link --print-out-paths .#opencode2)"
+          ocm="$(nix build --no-link --print-out-paths .#openchamber)"
+          printf '%s\n%s\n' "$oc" "$ocm" > "$WORK/paths"
+
+          want="$(jq -r .opencode.version nix/versions.json)"
+          got="$("$oc/bin/opencode" --version)"
+          echo "opencode --version: $got"
+          [ "$got" = "opencode v$want" ] ||
+            { echo "::error::opencode --version reported '$got', nix/versions.json says $want"; exit 1; }
+
+          want="$(jq -r .openchamber.version nix/versions.json)"
+          got="$("$ocm/bin/openchamber" --version)"
+          echo "openchamber --version: $got"
+          [ "$got" = "$want" ] ||
+            { echo "::error::openchamber --version reported '$got', nix/versions.json says $want"; exit 1; }
+
+          seconds=$(( $(date +%s) - start ))
+          echo "seconds=$seconds" >> "$GITHUB_OUTPUT"
+          echo "build + verification: ${seconds}s"
+
+      # 版の変更が HM の評価を壊していないこと（ビルドはしない）。
+      - name: Home Manager activation package still evaluates
+        if: steps.resolve.outputs.changed == 'true'
+        run: |
+          nix eval --raw .#homeConfigurations.syoch.config.home.activationPackage.drvPath >/dev/null
+
+      - name: Push to Cachix
+        id: cache
+        if: steps.resolve.outputs.changed == 'true' && inputs.dry_run != true
+        run: |
+          mapfile -t paths < "$WORK/paths"
+          cachix push syoch "${paths[@]}"
+          echo "pushed=${#paths[@]}" >> "$GITHUB_OUTPUT"
+
+      # 成功したときだけ PR。draft にはしない（opened イベントが通知になる）。
+      # 既に同じブランチの open PR があれば、本文の更新だけにして新しい通知を出さない。
+      - name: Open the pull request
+        if: steps.resolve.outputs.changed == 'true' && inputs.dry_run != true
+        run: |
+          # 本文にはビルドの実測値だけを載せる（実行していないことは書かない）。
+          jq -n \
+            --arg build_seconds "${{ steps.build.outputs.seconds }}" \
+            --arg opencode_version "$(jq -r .opencode.version nix/versions.json)" \
+            --arg openchamber_version "$(jq -r .openchamber.version nix/versions.json)" \
+            --arg cachix_paths "${{ steps.cache.outputs.pushed }}" \
+            --arg run_url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            --arg commit "$(git rev-parse --short HEAD)" \
+            '{build_seconds: $build_seconds, opencode_version: $opencode_version,
+              openchamber_version: $openchamber_version, cachix_paths: $cachix_paths,
+              run_url: $run_url, commit: $commit}' > "$WORK/facts.json"
+          scripts/bump/apply --plan "$WORK/plan.json" --body-only --body "$WORK/pr-body.md" \
+            --facts "$WORK/facts.json"
+
+          number="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
+          title="$(jq -r .prTitle "$WORK/plan.json")"
+          if [ -z "$number" ]; then
+            gh pr create --base main --head "$BRANCH" \
+              --title "$title" --body-file "$WORK/pr-body.md"
+            echo 'opened a pull request: this is the notification'
+          else
+            gh pr edit "$number" --title "$title" --body-file "$WORK/pr-body.md"
+            echo "updated #$number in place (no new pull request, so no second notification)"
+          fi
+
+      - name: Dry run summary
+        if: steps.resolve.outputs.changed == 'true' && inputs.dry_run == true
+        run: |
+          echo 'dry_run: nothing was pushed and no pull request was created'
+          git --no-pager diff
+          jq -n \
+            --arg build_seconds "${{ steps.build.outputs.seconds }}" \
+            --arg opencode_version "$(jq -r .opencode.version nix/versions.json)" \
+            --arg openchamber_version "$(jq -r .openchamber.version nix/versions.json)" \
+            --arg cachix_paths "${{ steps.cache.outputs.pushed }}" \
+            --arg run_url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            --arg commit "$(git rev-parse --short HEAD)" \
+            '{build_seconds: $build_seconds, opencode_version: $opencode_version,
+              openchamber_version: $openchamber_version, cachix_paths: $cachix_paths,
+              run_url: $run_url, commit: $commit}' > "$WORK/facts.json"
+          scripts/bump/apply --plan "$WORK/plan.json" --body-only --body "$WORK/pr-body.md" \
+            --facts "$WORK/facts.json"
+          cat "$WORK/pr-body.md"

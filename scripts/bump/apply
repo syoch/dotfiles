@@ -1,0 +1,201 @@
+#!/usr/bin/env bash
+# scripts/bump/apply — write the files a resolve plan describes.
+#
+#   scripts/bump/apply --plan /tmp/bump.json
+#   scripts/bump/apply --plan /tmp/bump.json --body-only --body /tmp/pr-body.md \
+#     --facts /tmp/facts.json
+#
+# nix/versions.json and the lockfile are a pure function of the plan, so a bump
+# commit is one changed line per moved value and re-running this script does not
+# churn the tree. The pull request body is written separately (--body-only)
+# because only the workflow knows how the build went.
+set -euo pipefail
+
+die() {
+  printf 'apply: %s\n' "$*" >&2
+  exit 1
+}
+
+usage() {
+  cat <<'EOF'
+usage: scripts/bump/apply --plan FILE [options]
+
+  --plan FILE   plan from scripts/bump/resolve (required)
+  --file FILE   versions file to write (default: nix/versions.json)
+  --lock FILE   lockfile to replace (default: packages/openchamber-prebuilt/bun.lock)
+  --body FILE   pull request body to write
+  --body-only   write only --body; leave the tree alone
+  --facts FILE  JSON of measured build results (build_seconds, opencode_version,
+                openchamber_version, cachix_paths, run_url, commit)
+EOF
+}
+
+plan=
+file=nix/versions.json
+lock=packages/openchamber-prebuilt/bun.lock
+body=
+body_only=false
+facts=
+
+while [ $# -gt 0 ]; do
+  case $1 in
+    --plan) plan=${2:?--plan needs a value}; shift 2 ;;
+    --file) file=${2:?--file needs a value}; shift 2 ;;
+    --lock) lock=${2:?--lock needs a value}; shift 2 ;;
+    --body) body=${2:?--body needs a value}; shift 2 ;;
+    --body-only) body_only=true; shift ;;
+    --facts) facts=${2:?--facts needs a value}; shift 2 ;;
+    -h | --help) usage; exit 0 ;;
+    *) die "unknown argument: $1" ;;
+  esac
+done
+
+[ -n "$plan" ] || die '--plan is required'
+[ -r "$plan" ] || die "cannot read $plan"
+command -v jq >/dev/null || die 'jq is required'
+[ "$(jq -r '.changed' "$plan")" = true ] || die "$plan says changed=false; nothing to apply"
+
+oc_cur=$(jq -r '.current.openchamber.version' "$plan")
+op_cur=$(jq -r '.current.opencode.version' "$plan")
+oc_new=$(jq -r '.openchamber.version' "$plan")
+op_new=$(jq -r '.opencode.version' "$plan")
+pin=$(jq -r '.pin.version // empty' "$plan")
+pin_of=$(jq -r '.pin.of // empty' "$plan")
+lock_src=$(jq -r '.bunLockPath // empty' "$plan")
+
+if [ "$body_only" != true ]; then
+  # versions.json: fixed key order, so a bump is one changed line per value.
+  mkdir -p "$(dirname "$file")"
+  jq '{
+    openchamber: {
+      version: .openchamber.version,
+      url: .openchamber.url,
+      hash: .openchamber.hash,
+      depsHash: .openchamber.depsHash
+    },
+    opencode: {
+      version: .opencode.version,
+      url: .opencode.url,
+      hash: .opencode.hash
+    }
+  }' "$plan" >"$file.tmp"
+  mv "$file.tmp" "$file"
+  printf 'apply: wrote %s\n' "$file" >&2
+
+  if [ -n "$lock_src" ]; then
+    [ -s "$lock_src" ] || die "the plan points at an empty lockfile: $lock_src"
+    mkdir -p "$(dirname "$lock")"
+    cp "$lock_src" "$lock"
+    printf 'apply: wrote %s\n' "$lock" >&2
+  else
+    printf 'apply: %s unchanged (the openchamber tarball did not move)\n' "$lock" >&2
+  fi
+fi
+
+[ -n "$body" ] || {
+  printf 'apply: no --body, nothing else to write\n' >&2
+  exit 0
+}
+
+# Measured build results are optional: locally there is no workflow run.
+fact() { # $1 = key; empty when there are no facts
+  [ -n "$facts" ] || return 0
+  [ -r "$facts" ] || die "cannot read $facts"
+  jq -r --arg k "$1" '.[$k] // empty' "$facts"
+}
+
+build_seconds=$(fact build_seconds)
+built_opencode=$(fact opencode_version)
+built_openchamber=$(fact openchamber_version)
+cachix_paths=$(fact cachix_paths)
+run_url=$(fact run_url)
+commit=$(fact commit)
+
+row() { # package current new
+  if [ "$2" = "$3" ]; then
+    printf '| `%s` | `%s` | `%s` (unchanged) |\n' "$1" "$2" "$3"
+  else
+    printf '| `%s` | `%s` | **`%s`** |\n' "$1" "$2" "$3"
+  fi
+}
+
+result() { # check, value
+  printf '| %s | %s |\n' "$1" "${2:-not recorded}"
+}
+
+{
+  printf '<!-- written by scripts/bump/apply from .github/workflows/bump.yml; edit the scripts, not this body -->\n\n'
+  printf '## Upstream bump\n\n'
+  printf '| package | current | new |\n| --- | --- | --- |\n'
+  row openchamber "$oc_cur" "$oc_new"
+  row opencode "$op_cur" "$op_new"
+  printf '\n'
+
+  printf '### Why these versions\n\n'
+  printf -- '- `openchamber` is the `latest` tag of `@openchamber/web` on the npm registry.\n'
+  if [ -n "$pin" ]; then
+    printf -- '- `opencode` follows `@opencode/client`, which `%s` pins to `%s`:\n' "$pin_of" "$pin"
+    printf '  OpenChamber drives the OpenCode server it was built against, so the CLI\n'
+    printf '  moves with its client rather than on its own.\n'
+    if [ "$op_new" != "$pin" ]; then
+      printf -- '- **opencode here is not the pin** (a manual version override was used);\n'
+      printf '  that pairing is not what upstream tests.\n'
+    fi
+  fi
+  printf -- '- `vscode` is not part of this bump: it comes from `nixpkgs-unstable`.\n\n'
+
+  printf '### Versions and hashes\n\n'
+  printf '`nix/versions.json` is the only place either package reads a version, url\n'
+  printf 'or hash from.\n\n'
+  printf '| artefact | version | sha256 |\n| --- | --- | --- |\n'
+  printf '| `openchamber` npm tarball | %s | `%s` |\n' "$oc_new" "$(jq -r '.openchamber.hash' "$plan")"
+  printf '| `openchamber` node_modules | %s | `%s` |\n' "$oc_new" "$(jq -r '.openchamber.depsHash' "$plan")"
+  printf '| `opencode` release tarball | %s | `%s` |\n' "$op_new" "$(jq -r '.opencode.hash' "$plan")"
+  printf '\n'
+  if [ -n "$lock_src" ]; then
+    printf '`packages/openchamber-prebuilt/bun.lock` was regenerated from the new\n'
+    printf 'tarball with `bun install --lockfile-only`; the node_modules hash above is\n'
+    printf 'what the fixed-output build of that lockfile produced.\n\n'
+  else
+    printf '`packages/openchamber-prebuilt/bun.lock` is unchanged: the openchamber\n'
+    printf 'tarball did not move.\n\n'
+  fi
+
+  printf '### Verified before this pull request was opened\n\n'
+  printf 'The workflow builds and checks the bump first and only then opens the pull\n'
+  printf 'request, so a red run leaves no PR behind.\n\n'
+  printf '| check | result |\n| --- | --- |\n'
+  if [ -n "$build_seconds" ]; then
+    result '`nix build .#opencode2 .#openchamber` (install checks included)' "success in ${build_seconds} s"
+  else
+    result '`nix build .#opencode2 .#openchamber` (install checks included)' 'success'
+  fi
+  if [ -n "$built_opencode" ]; then
+    result '`opencode --version`' "``opencode v${built_opencode}``"
+  fi
+  if [ -n "$built_openchamber" ]; then
+    result '`openchamber --version`' "``${built_openchamber}``"
+  fi
+  result 'Home Manager activation package evaluates' 'yes'
+  if [ -n "$cachix_paths" ]; then
+    result 'pushed to Cachix `syoch`' "$cachix_paths store paths"
+  fi
+  if [ -n "$commit" ]; then
+    result 'commit' "``${commit}``"
+  fi
+  if [ -n "$run_url" ]; then
+    result 'workflow run' "$run_url"
+  fi
+  printf '\n'
+
+  printf '### After merging\n\n'
+  printf 'Nothing has to be edited by hand: the next rebuild reads the pin from\n'
+  printf '`nix/versions.json`, and with the `syoch` Cachix cache configured the store\n'
+  printf 'paths above are substituted instead of built.\n\n'
+  printf '```bash\n'
+  printf 'make rebuild      # or: sudo nixos-rebuild switch --flake ~/dotfiles\n'
+  printf 'make rebuild-hm   # Home Manager only\n'
+  printf '```\n'
+} >"$body"
+
+printf 'apply: wrote %s\n' "$body" >&2

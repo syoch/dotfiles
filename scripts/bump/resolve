@@ -1,0 +1,331 @@
+#!/usr/bin/env bash
+# scripts/bump/resolve — what nix/versions.json would have to say for the
+# current upstream releases.
+#
+# Nothing in the repository is written: the result is a JSON plan (--out) that
+# scripts/bump/apply turns into nix/versions.json + bun.lock + a PR body.
+#
+#   scripts/bump/resolve --out /tmp/bump.json
+#   scripts/bump/apply --plan /tmp/bump.json --body /tmp/pr-body.md
+#
+# Both run from the repository root. Network use: the npm registry for
+# @openchamber/web, github.com for the opencode release tarball, and the npm
+# registry again through `bun install --lockfile-only` (the lockfile that pins
+# OpenChamber's runtime dependencies).
+set -euo pipefail
+
+readonly REGISTRY='https://registry.npmjs.org'
+readonly OPENCHAMBER_PACKAGE='@openchamber/web'
+readonly OPENCODE_REPO='anomalyco/opencode'
+# lib.fakeSha256 — only used so that Nix reports the hash it actually produced.
+readonly FAKE_HASH='sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+
+die() {
+  printf 'resolve: %s\n' "$*" >&2
+  exit 1
+}
+
+log() {
+  printf 'resolve: %s\n' "$*" >&2
+}
+
+usage() {
+  cat <<'EOF'
+usage: scripts/bump/resolve --out FILE [options]
+
+  --out FILE              plan to write (required)
+  --current FILE          versions file to compare against (default: nix/versions.json)
+  --work DIR              scratch directory (default: mktemp -d)
+  --bun PATH              bun binary for lockfile generation (default: bun in PATH)
+  --openchamber VERSION   resolve this version instead of the registry latest
+  --opencode VERSION      pin opencode independently of @opencode/client
+  --allow-opencode-ahead  take the newest opencode release even when it is ahead
+                          of @openchamber/web's @opencode/client pin
+  -h, --help              this text
+
+The plan's top-level "changed" is false when the versions file is already
+current; nothing is downloaded in that case beyond the two manifests/tarballs
+needed to notice it.
+EOF
+}
+
+current=nix/versions.json
+out=
+work=
+bun=bun
+openchamber_version=
+opencode_version=
+allow_ahead=false
+
+while [ $# -gt 0 ]; do
+  case $1 in
+    --out) out=${2:?--out needs a value}; shift 2 ;;
+    --current) current=${2:?--current needs a value}; shift 2 ;;
+    --work) work=${2:?--work needs a value}; shift 2 ;;
+    --bun) bun=${2:?--bun needs a value}; shift 2 ;;
+    --openchamber) openchamber_version=${2:?--openchamber needs a value}; shift 2 ;;
+    --opencode) opencode_version=${2:?--opencode needs a value}; shift 2 ;;
+    --allow-opencode-ahead) allow_ahead=true; shift ;;
+    -h | --help) usage; exit 0 ;;
+    *) die "unknown argument: $1" ;;
+  esac
+done
+
+[ -n "$out" ] || die '--out is required'
+[ -r "$current" ] || die "cannot read $current"
+for tool in jq nix curl tar git; do
+  command -v "$tool" >/dev/null || die "$tool is required"
+done
+
+# --allow-opencode-ahead comes from a workflow_dispatch boolean, which arrives
+# as "true", "false" or "" depending on how the job was started.
+case "${allow_ahead,,}" in
+  true | yes | 1) allow_ahead=true ;;
+  *) allow_ahead=false ;;
+esac
+
+root=$(git rev-parse --show-toplevel) || die 'not inside a git repository'
+if [ -z "$work" ]; then
+  work=$(mktemp -d "${TMPDIR:-/tmp}/bump-resolve.XXXXXX")
+fi
+mkdir -p "$work"
+log "scratch: $work"
+
+# --- helpers -----------------------------------------------------------------
+
+fetch_json() { # $1 = url, $2 = description
+  curl -fsSL --retry 3 --retry-delay 2 --max-time 60 \
+    -H 'Accept: application/json' "$1" || die "could not fetch $2"
+}
+
+# nix store prefetch-file downloads and hashes in one step; the store path it
+# prints is what the lockfile is unpacked from and what the later build reuses
+# (no second download of the opencode tarball).
+prefetch() { # $1 = url, $2 = description; sets PREFETCHED_{HASH,PATH}
+  local json
+  json=$(nix store prefetch-file --json --hash-type sha256 "$1" 2>"$work/prefetch.log") ||
+    die "could not prefetch $2 ($1); see $work/prefetch.log"
+  PREFETCHED_HASH=$(jq -r '.hash' <<<"$json")
+  PREFETCHED_PATH=$(jq -r '.storePath' <<<"$json")
+  [[ $PREFETCHED_HASH =~ ^sha256-[A-Za-z0-9+/=]+$ ]] ||
+    die "unexpected hash for $2: $PREFETCHED_HASH"
+}
+
+version_greater() { # is $1 newer than $2?
+  [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | tail -1)" = "$1" ]
+}
+
+# The node_modules hash of a fixed-output derivation can only come from Nix
+# itself, so build it once with a fake hash and read back what it produced.
+# packages/openchamber-prebuilt/default.nix takes the versions file and the
+# lockfile as arguments precisely so this can point at scratch copies.
+deps_hash() { # $1 = version, $2 = url, $3 = tarball hash, $4 = lockfile
+  local version=$1 url=$2 hash=$3 lock=$4
+  local versions=$work/deps-hash-versions.json
+  local expr=$work/deps-hash.nix
+  local logfile=$work/deps-hash.log
+
+  jq -n --arg version "$version" --arg url "$url" --arg hash "$hash" \
+    --arg deps "$FAKE_HASH" \
+    --arg op_version "$op_version" --arg op_url "$op_url" --arg op_hash "$op_hash" \
+    '{
+      openchamber: {version: $version, url: $url, hash: $hash, depsHash: $deps},
+      opencode: {version: $op_version, url: $op_url, hash: $op_hash}
+    }' >"$versions"
+
+  cat >"$expr" <<NIX
+let
+  flake = builtins.getFlake "$root";
+  package = flake.packages.x86_64-linux.openchamber.override {
+    versionsFile = $versions;
+    bunLockFile = $lock;
+  };
+in
+package.bunDeps
+NIX
+
+  if nix build --impure --no-link --print-out-paths -f "$expr" >"$logfile" 2>&1; then
+    die "the fake-hash dependency build succeeded, which cannot happen; see $logfile"
+  fi
+
+  local got
+  got=$(grep -oE 'got: +sha256-[A-Za-z0-9+/=]+' "$logfile" | head -1 | sed -E 's/^got: +//')
+  if [ -z "$got" ]; then
+    tail -40 "$logfile" >&2
+    die "could not read the dependency hash from the fixed-output build; see $logfile"
+  fi
+  printf '%s\n' "$got"
+}
+
+# --- what we have ------------------------------------------------------------
+
+jq -e '.openchamber.version and .openchamber.hash and .opencode.version' \
+  "$current" >/dev/null || die "$current does not look like a versions file"
+current_json=$(jq -c '{
+  openchamber: {version: .openchamber.version, url: .openchamber.url, hash: .openchamber.hash, depsHash: .openchamber.depsHash},
+  opencode: {version: .opencode.version, url: .opencode.url, hash: .opencode.hash}
+}' "$current")
+cur_oc_version=$(jq -r '.openchamber.version' <<<"$current_json")
+cur_oc_hash=$(jq -r '.openchamber.hash' <<<"$current_json")
+cur_oc_deps=$(jq -r '.openchamber.depsHash // ""' <<<"$current_json")
+cur_op_version=$(jq -r '.opencode.version' <<<"$current_json")
+cur_op_url=$(jq -r '.opencode.url // ""' <<<"$current_json")
+cur_op_hash=$(jq -r '.opencode.hash // ""' <<<"$current_json")
+
+# --- target openchamber ------------------------------------------------------
+
+if [ -n "$openchamber_version" ]; then
+  manifest=$(fetch_json "$REGISTRY/$OPENCHAMBER_PACKAGE/$openchamber_version" \
+    "$OPENCHAMBER_PACKAGE@$openchamber_version")
+else
+  manifest=$(fetch_json "$REGISTRY/$OPENCHAMBER_PACKAGE/latest" "$OPENCHAMBER_PACKAGE latest")
+fi
+oc_version=$(jq -r '.version' <<<"$manifest")
+oc_url=$(jq -r '.dist.tarball' <<<"$manifest")
+[ -n "$oc_version" ] && [ "$oc_version" != null ] || die 'the registry manifest has no version'
+[[ $oc_url =~ ^https:// ]] || die "the registry manifest has no tarball url ($oc_url)"
+
+prefetch "$oc_url" "$OPENCHAMBER_PACKAGE@$oc_version"
+oc_hash=$PREFETCHED_HASH
+oc_tarball=$PREFETCHED_PATH
+
+# The published package.json is the authority for the opencode pin.
+pkg_dir=$work/openchamber-package
+mkdir -p "$pkg_dir"
+tar xzf "$oc_tarball" -C "$pkg_dir" --strip-components=1 package/package.json ||
+  die "could not unpack package.json from $oc_url"
+pin=$(jq -r '.dependencies["@opencode/client"] // empty' "$pkg_dir/package.json")
+[ -n "$pin" ] || die "$OPENCHAMBER_PACKAGE@$oc_version has no @opencode/client dependency"
+pin=${pin#^}
+pin=${pin#~}
+pin=${pin#>=}
+pin=${pin#=}
+pin=${pin#v}
+[[ $pin =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || die "cannot read a version out of the @opencode/client pin '$pin'"
+
+# @opencode/schema is pinned in lockstep with the client; a mismatch is worth a
+# human look, but the client is what decides the server protocol.
+schema_pin=$(jq -r '.dependencies["@opencode/schema"] // empty' "$pkg_dir/package.json")
+schema_pin=${schema_pin#^}
+schema_pin=${schema_pin#~}
+schema_pin=${schema_pin#>=}
+schema_pin=${schema_pin#=}
+schema_pin=${schema_pin#v}
+if [ -n "$schema_pin" ] && [ "$schema_pin" != "$pin" ]; then
+  log "warning: @opencode/client pins $pin, @opencode/schema pins $schema_pin; following the client"
+fi
+
+# --- target opencode ---------------------------------------------------------
+
+op_version=$pin
+op_source="the @opencode/client pin of $OPENCHAMBER_PACKAGE@$oc_version"
+if [ -n "$opencode_version" ]; then
+  [[ $opencode_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+    die "--opencode expects X.Y.Z, got '$opencode_version'"
+  op_version=$opencode_version
+  op_source='--opencode'
+elif [ "$allow_ahead" = true ]; then
+  latest=$(curl -fsSL --retry 3 --retry-delay 2 --max-time 30 \
+    -H 'Accept: application/vnd.github+json' \
+    "https://api.github.com/repos/$OPENCODE_REPO/releases/latest" 2>"$work/opencode-latest.log" |
+    jq -r '.tag_name // empty' 2>/dev/null || true)
+  latest=${latest#v}
+  if [ -n "$latest" ] && version_greater "$latest" "$pin"; then
+    op_version=$latest
+    op_source="--allow-opencode-ahead ($latest is newer than the pin $pin)"
+  elif [ -n "$latest" ]; then
+    log "the latest opencode release ($latest) is not ahead of the pin ($pin); following the pin"
+  else
+    log 'warning: could not read the latest opencode release; following the pin'
+  fi
+fi
+op_url="https://github.com/$OPENCODE_REPO/releases/download/v$op_version/opencode-linux-x64.tar.gz"
+
+if [ "$op_version" = "$cur_op_version" ] && [ -n "$cur_op_hash" ] && [ "$op_url" = "$cur_op_url" ]; then
+  op_hash=$cur_op_hash
+  log "opencode $op_version: hash already in $current"
+else
+  prefetch "$op_url" "opencode $op_version"
+  op_hash=$PREFETCHED_HASH
+fi
+
+# --- dependencies of the new openchamber -------------------------------------
+
+# The same tarball as the current one means the committed lockfile and its
+# dependency hash still describe it: leave both alone. Regenerating a lock for
+# an unchanged tarball only re-resolves "^" ranges against today's registry.
+oc_deps_hash=$cur_oc_deps
+bun_lock=
+if [ "$oc_hash" = "$cur_oc_hash" ] && [ -n "$cur_oc_deps" ]; then
+  log "openchamber $oc_version: tarball unchanged, keeping bun.lock and depsHash"
+else
+  log "openchamber $oc_version: regenerating bun.lock"
+
+  command -v "$bun" >/dev/null || die "bun not found: $bun"
+  lock_dir=$work/lock
+  mkdir -p "$lock_dir"
+  tar xzf "$oc_tarball" -C "$lock_dir" --strip-components=1 package/package.json ||
+    die 'could not unpack package.json for the lockfile'
+  (
+    cd "$lock_dir"
+    HOME=$lock_dir/.home BUN_INSTALL_CACHE_DIR=$lock_dir/.bun-cache \
+      "$bun" install --lockfile-only --ignore-scripts --no-progress
+  ) >&2 || die "bun could not resolve the dependencies of $OPENCHAMBER_PACKAGE@$oc_version"
+  [ -s "$lock_dir/bun.lock" ] || die "bun wrote no bun.lock"
+  bun_lock=$lock_dir/bun.lock
+
+  oc_deps_hash=$(deps_hash "$oc_version" "$oc_url" "$oc_hash" "$bun_lock")
+  log "openchamber $oc_version: depsHash $oc_deps_hash"
+fi
+
+# --- plan --------------------------------------------------------------------
+
+oc_target=$(jq -n --arg version "$oc_version" --arg url "$oc_url" --arg hash "$oc_hash" \
+  --arg deps "$oc_deps_hash" '{version: $version, url: $url, hash: $hash, depsHash: $deps}')
+op_target=$(jq -n --arg version "$op_version" --arg url "$op_url" --arg hash "$op_hash" \
+  '{version: $version, url: $url, hash: $hash}')
+
+changed=false
+[ "$(jq -S . <<<"$oc_target")" = "$(jq -S .openchamber <<<"$current_json")" ] || changed=true
+[ "$(jq -S . <<<"$op_target")" = "$(jq -S .opencode <<<"$current_json")" ] || changed=true
+
+changes=()
+[ "$oc_version" = "$cur_oc_version" ] || changes+=("openchamber $cur_oc_version → $oc_version")
+[ "$op_version" = "$cur_op_version" ] || changes+=("opencode $cur_op_version → $op_version")
+# 版が動かずハッシュだけ直った場合（手で壊された日）も、PR の題名は用が分かる形にする。
+joined=$(printf '%s, ' "${changes[@]}")
+joined=${joined%, }
+if [ -z "$joined" ]; then
+  if [ "$changed" = true ]; then
+    joined="refresh the hashes of $oc_version / $op_version"
+  else
+    joined="no upstream change"
+  fi
+fi
+
+mkdir -p "$(dirname "$out")"
+jq -n \
+  --argjson changed "$changed" \
+  --argjson openchamber "$oc_target" \
+  --argjson opencode "$op_target" \
+  --argjson current "$current_json" \
+  --arg bunLock "$bun_lock" \
+  --arg prTitle "bump: $joined" \
+  --arg commitMessage "chore: bump $joined" \
+  --arg pin "$pin" \
+  --arg pinOf "$OPENCHAMBER_PACKAGE@$oc_version" \
+  '{
+    changed: $changed,
+    openchamber: $openchamber,
+    opencode: $opencode,
+    current: $current,
+    bunLockPath: (if $bunLock == "" then null else $bunLock end),
+    prTitle: $prTitle,
+    commitMessage: $commitMessage,
+    pin: {version: $pin, of: $pinOf}
+  }' >"$out.tmp"
+mv "$out.tmp" "$out"
+
+log "openchamber $cur_oc_version → $oc_version (deps ${oc_deps_hash:-unchanged})"
+log "opencode    $cur_op_version → $op_version (from $op_source)"
+log "changed=$changed; plan: $out"

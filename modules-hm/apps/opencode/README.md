@@ -14,7 +14,7 @@ auto-generated from tool-call patterns.
 | `memory-tool` | Long-term memory tools at project/global scope |
 | `global-agents` | Global behavioral rules file (`AGENTS.md`) |
 | `free-fallback` | Export `OCDESK_URL` to the opencode service so the ocdesk free-fallback plugin can reach the control plane |
-| `openchamber` | OpenChamber web UI as a systemd user service (prebuilt npm tarball), runs its bundled OpenCode server (2.4.6) on port 12002 |
+| `openchamber` | OpenChamber web UI as a systemd user service (prebuilt npm tarball), runs its bundled OpenCode server on port 12002 |
 
 ## What's enabled
 
@@ -210,10 +210,11 @@ runtime dependencies are a fixed-output derivation (`bun install
 nixpkgs-unstable's Bun (>= 1.4.4). Replacing the upstream source build turned
 an ~65-minute rebuild per bump into ~20 seconds.
 
-The tarball also ships OpenChamber's bundled OpenCode server (2.4.6, the
-version its `@opencode/client` pin expects), so a spawned instance does not
-need the `opencode2` binary — which still sits on the service PATH for any
-explicit CLI calls.
+The tarball also ships OpenChamber's bundled OpenCode server (the version its
+`@opencode/client` pin expects), so a spawned instance does not need the
+`opencode2` binary — which still sits on the service PATH for any explicit CLI
+calls. Both versions live in `nix/versions.json`; `.github/workflows/bump.yml`
+keeps them current.
 
 `hm-module.opencode.openchamber` adds a `systemd.user.services.openchamber` unit:
 
@@ -229,7 +230,7 @@ After = network.target
 - It proxies the loopback API and therefore needs the same basic auth password.
 - Loopback only; the UI password (`OPENCHAMBER_UI_PASSWORD`) is left unset.
 - Verify with `curl -s localhost:12002/api/opencode/compatibility` →
-  `{"state":"compatible","version":"2.4.6",…}`.
+  `{"state":"compatible","version":"<the pinned version>",…}`.
 
 ## Roles (retired)
 

@@ -7,6 +7,10 @@
   ripgrep,
   wayland,
   writableTmpDirAsHomeHook,
+  # Read-only: scripts/bump/resolve rewrites nix/versions.json and the CI bumps
+  # land there. Overridable so the bump tooling can point at a scratch copy
+  # while it is still determining a hash.
+  versionsFile ? ../../nix/versions.json,
 }:
 
 # OpenCode 2.x from the upstream release tarball.
@@ -19,16 +23,21 @@
 # it with the runtime bits the source build adds (ripgrep on PATH, wayland for
 # OpenTUI clipboard images, no auto-update).
 #
-# Keep the version in step with @openchamber/web's @opencode/client pin:
-# OpenChamber 2.9.1 pins @opencode/client 2.4.6 and accepts any 2.x >= 2.2.4
-# (MINIMUM_OPENCODE_VERSION in build/server/lib/opencode/compatibility.js).
+# The version is not chosen here: nix/versions.json holds it together with the
+# release tarball's url/hash (scripts/bump/resolve updates all three in one go).
+# It must stay in step with @openchamber/web's @opencode/client pin — OpenChamber
+# accepts any 2.x >= 2.2.4 (MINIMUM_OPENCODE_VERSION in
+# build/server/lib/opencode/compatibility.js), and the pin is what the bump
+# script follows.
+let
+  versions = builtins.fromJSON (builtins.readFile versionsFile);
+in
 stdenv.mkDerivation (finalAttrs: {
   pname = "opencode";
-  version = "2.4.6";
+  inherit (versions.opencode) version;
 
   src = fetchurl {
-    url = "https://github.com/anomalyco/opencode/releases/download/v${finalAttrs.version}/opencode-linux-x64.tar.gz";
-    hash = "sha256-/qAyNv6CXJ/N6+h53CJ9iAMVgGVnafs4dCzN18zpD6k=";
+    inherit (versions.opencode) url hash;
   };
 
   nativeBuildInputs = [

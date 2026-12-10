@@ -84,7 +84,8 @@
             # ~15 seconds to build; the source build took ~15 minutes).
             opencode2 = final.callPackage ./packages/opencode-prebuilt { };
             # OpenChamber web server from the published npm tarball. Its
-            # @opencode/client pin is 2.4.6, so opencode2 stays on 2.4.6.
+            # @opencode/client pin decides which opencode2 is used; both
+            # versions live in nix/versions.json (scripts/bump updates them).
             # Bun must be >= 1.4.4 (nixos-26.05 ships 1.3.13, which crashes
             # the server at startup).
             openchamber = final.callPackage ./packages/openchamber-prebuilt {
