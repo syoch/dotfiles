@@ -1,0 +1,156 @@
+{
+  lib,
+  stdenv,
+  fetchurl,
+  makeWrapper,
+  bun,
+  nodejs,
+  git,
+  openssh,
+  python3,
+  cloudflared,
+  less,
+  bash,
+  coreutils,
+  gnutar,
+  bzip2,
+  opencode2,
+}:
+
+# OpenChamber web server from the published npm tarball.
+#
+# Upstream's Nix package builds the whole monorepo with bun2nix (~65 minutes,
+# 1.6 GB for the core path alone). @openchamber/web is published with the vite
+# output already built (dist/ 69 MB + build/ 53 MB), so this package only
+# installs the 35 runtime dependencies and wraps the CLI.
+#
+# The runtime is nixpkgs-unstable's Bun: OpenChamber 2.9 requires Bun >= 1.4.4
+# (nixos-26.05's 1.3.13 starts the server, then dies with "Out of memory:
+# BigInt generated from this operation is too big").
+let
+  version = "2.9.1";
+
+  src = fetchurl {
+    url = "https://registry.npmjs.org/@openchamber/web/-/web-${version}.tgz";
+    hash = "sha256-F7XyrHilPD/iDI3RqR+73FNQ+zh8H148x1ZShGnwvk4=";
+  };
+
+  # bun.lock was generated from this tarball's package.json and is what keeps
+  # the dependency tree identical across rebuilds; without it a publish in any
+  # "^" range would change node_modules and break the fixed output hash.
+  # Regenerate with: bun install --production --lockfile-only
+  bunDeps = stdenv.mkDerivation {
+    pname = "openchamber-web-deps";
+    inherit version src;
+
+    nativeBuildInputs = [ bun ];
+
+    outputHashMode = "recursive";
+    outputHashAlgo = "sha256";
+    outputHash = "sha256-EkEnUbpLE0jq87MVSmeAVr5H7P4JZnJVDW43PjR+KLU=";
+
+    dontConfigure = true;
+    dontFixup = true;
+
+    buildPhase = ''
+      runHook preBuild
+      cp ${./bun.lock} bun.lock
+      export HOME="$TMPDIR"
+      export BUN_INSTALL_CACHE_DIR="$TMPDIR/bun-cache"
+      # --ignore-scripts: native addons (node-pty, @parcel/watcher, sherpa-onnx,
+      # piper) ship prebuilt binaries in their npm packages; only
+      # @vscode/ripgrep would download one, and Bun blocks it by default.
+      bun install --production --frozen-lockfile --ignore-scripts --no-progress
+      runHook postBuild
+    '';
+
+    installPhase = ''
+      runHook preInstall
+      mkdir -p "$out"
+      cp -a node_modules "$out/node_modules"
+      runHook postInstall
+    '';
+  };
+
+  # Same runtime PATH as upstream's nix/package.nix (Dockerfile parity): the
+  # server spawns opencode, git, ssh, python3 and cloudflared.
+  runtimePath = lib.makeBinPath [
+    bun
+    nodejs
+    git
+    openssh
+    python3
+    cloudflared
+    less
+    bash
+    coreutils
+    gnutar
+    bzip2
+    opencode2
+  ];
+in
+stdenv.mkDerivation {
+  pname = "openchamber";
+  inherit version src;
+
+  nativeBuildInputs = [ makeWrapper ];
+
+  unpackPhase = ''
+    runHook preUnpack
+    tar xzf "$src"
+    runHook postUnpack
+  '';
+  sourceRoot = "package";
+  dontConfigure = true;
+  dontBuild = true;
+  # node_modules must stay exactly as published (upstream does the same):
+  # strip/patchShebangs would rewrite the native addons and the bun-pty .so
+  # files, and RPATH shrinking has nothing to shrink.
+  dontFixup = true;
+
+  # The prebuilt tree is copied as published; node_modules is linked to the
+  # fixed-output dependency tree so the store does not hold a second copy.
+  installPhase = ''
+    runHook preInstall
+
+    mkdir -p "$out/lib/openchamber"
+    cp -a . "$out/lib/openchamber"
+    # The tarball ships node_modules/ with only its bundleDependencies
+    # (bun-pty, zod); replace it with the installed tree so bare imports from
+    # build/ resolve.
+    rm -rf "$out/lib/openchamber/node_modules"
+    ln -s ${bunDeps}/node_modules "$out/lib/openchamber/node_modules"
+
+    mkdir -p "$out/bin"
+    makeWrapper ${bun}/bin/bun "$out/bin/openchamber" \
+      --run "cd $out/lib/openchamber" \
+      --add-flags "build/bin/cli.js" \
+      --prefix PATH : "${runtimePath}" \
+      --set NODE_ENV production \
+      --set LANG C.UTF-8
+
+    runHook postInstall
+  '';
+
+  passthru = { inherit bunDeps; };
+
+  doInstallCheck = true;
+  installCheckPhase = ''
+    runHook preInstallCheck
+    got="$("$out/bin/openchamber" --version)"
+    if [ "$got" != "${version}" ]; then
+      echo "openchamber --version returned '$got', expected '${version}'" >&2
+      exit 1
+    fi
+    runHook postInstallCheck
+  '';
+
+  meta = {
+    description = "Web UI and server for OpenCode sessions (prebuilt npm tarball)";
+    homepage = "https://github.com/openchamber/openchamber";
+    license = lib.licenses.mit;
+    mainProgram = "openchamber";
+    platforms = [ "x86_64-linux" ];
+    sourceProvenance = [ lib.sourceTypes.binaryBytecode ];
+  };
+}

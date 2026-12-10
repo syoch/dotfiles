@@ -99,17 +99,17 @@ in
 
     openchamber = {
       enable = mkEnableOption ''
-        OpenChamber web UI (from the upstream openchamber flake, built with
-        bun2nix from its committed bun.lock). Spawns its own pinned opencode-cli
-        using the same config dir as opencode.service.
+        OpenChamber web UI (prebuilt @openchamber/web npm tarball, see
+        packages/openchamber-prebuilt). Runs its bundled OpenCode server against
+        the same config dir as opencode.service.
       '';
 
       package = mkOption {
         type = types.package;
         default = pkgs.openchamber;
         description = ''
-          The OpenChamber package. Defaults to the flake's
-          packages.<system>.openchamber (requires the dotfiles overlay).
+          The OpenChamber package. Defaults to the dotfiles overlay's
+          openchamber (packages/openchamber-prebuilt).
         '';
       };
 
@@ -336,15 +336,16 @@ in
       Install.WantedBy = [ "default.target" ];
     };
 
-    # OpenChamber: a second web UI for the same opencode server. It runs in
-    # external-attach mode (OPENCODE_SKIP_START) so it never spawns its own
-    # opencode; it proxies the loopback server and needs the same basic auth
-    # password the API now requires.
+    # OpenChamber: a second web UI for the same opencode configuration. It
+    # starts its own managed OpenCode server (bundled in the package) on a
+    # loopback port and proxies it, so it needs the same basic auth password
+    # the API requires.
     systemd.user.services.openchamber = mkIf cfg.openchamber.enable {
       Unit = {
         Description = "OpenChamber web UI for OpenCode";
-        # OpenChamber spawns its own pinned opencode-cli (bundled in the
-        # upstream package) — no dependency on the standalone opencode.service.
+        # OpenChamber runs the OpenCode server bundled in its npm tarball
+        # (2.4.6, same version as opencode2) — no dependency on the
+        # standalone opencode.service.
         After = [ "network.target" ];
       };
       Service = {

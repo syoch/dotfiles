@@ -38,11 +38,9 @@
 
   inputs.vscode-server.url = "github:nix-community/nixos-vscode-server";
 
-  # openchamber: consume upstream's flake (bun2nix-based package + overlay)
-  # instead of hand-packaging the npm tarball. Upstream pins its own nixpkgs
-  # (nixos-unstable) and bun2nix, which is what makes the build reproducible.
-  inputs.openchamber.url = "github:openchamber/openchamber";
-
+  # openchamber / opencode 2.x are consumed as upstream release artefacts
+  # (npm tarball + GitHub release binary) instead of source builds: the
+  # upstream flake's source build cost ~80 minutes per bump. See packages/.
   outputs =
     {
       nixpkgs,
@@ -56,7 +54,6 @@
       nix-on-droid,
       syoch-infra,
       vscode-server,
-      openchamber,
       ...
     }@inputs:
     let
@@ -71,7 +68,6 @@
             "tetrio-desktop"
           ];
         overlays = [
-          openchamber.overlays.default
           (final: prev: rec {
             unstable = import nixpkgs-unstable {
               inherit (final) system;
@@ -84,10 +80,17 @@
             };
             libreoffice = unstable.libreoffice;
 
-            # Use the exact OpenCode CLI pinned by the openchamber flake
-            # (v2.4.2), so OpenChamber and the host share one build.
-            opencode2 = openchamber.packages.${final.system}.opencode-cli;
-            # openchamber comes from the upstream flake overlay above
+            # OpenCode 2.x CLI from the upstream release tarball (prebuilt:
+            # ~15 seconds to build; the source build took ~15 minutes).
+            opencode2 = final.callPackage ./packages/opencode-prebuilt { };
+            # OpenChamber web server from the published npm tarball. Its
+            # @opencode/client pin is 2.4.6, so opencode2 stays on 2.4.6.
+            # Bun must be >= 1.4.4 (nixos-26.05 ships 1.3.13, which crashes
+            # the server at startup).
+            openchamber = final.callPackage ./packages/openchamber-prebuilt {
+              bun = final.unstable.bun;
+              inherit (final) opencode2;
+            };
             verify = final.callPackage ./packages/verify { };
             pipeasio = final.callPackage ./packages/pipeasio { };
 
@@ -184,9 +187,9 @@
             pkgs.bash
           ];
         };
-        # The pinned opencode-cli (from the openchamber flake) uses a bun
-        # binary whose interpreter points at the store loader, so nothing has
-        # to expose /lib64 here (or anywhere else).
+        # The prebuilt opencode binary has its ELF interpreter re-pointed at
+        # the store loader by packages/opencode-prebuilt, so nothing has to
+        # expose /lib64 here (or anywhere else).
         config = {
           Env = [
             "HOME=/tmp"
