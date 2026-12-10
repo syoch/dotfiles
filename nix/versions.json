@@ -6,8 +6,8 @@
     "depsHash": "sha256-EkEnUbpLE0jq87MVSmeAVr5H7P4JZnJVDW43PjR+KLU="
   },
   "opencode": {
-    "version": "2.4.6",
-    "url": "https://github.com/anomalyco/opencode/releases/download/v2.4.6/opencode-linux-x64.tar.gz",
-    "hash": "sha256-/qAyNv6CXJ/N6+h53CJ9iAMVgGVnafs4dCzN18zpD6k="
+    "version": "2.5.1",
+    "url": "https://github.com/anomalyco/opencode/releases/download/v2.5.1/opencode-linux-x64.tar.gz",
+    "hash": "sha256-RPufs95hHJjqQqH1tfwBaVIET2mvr9OSuG+Ge2QpHe8="
   }
 }
