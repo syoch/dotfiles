@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# A tool-type plugin is loaded from this repository and one of its tools really
+# executes: the mock provider scripts a memory_list call, and the *next* request
+# (the one carrying the tool result) contains the seeded topic name — a string
+# that exists nowhere else in the conversation, so it can only have come out of
+# the tool body.
+#
+# This complements plugin-load (a health check: it asks the running service
+# whether the plugins are active). Here the plugin is loaded from the repo under
+# test inside a throwaway config, so a broken plugin or a broken tool fails the
+# default run. @opencode/plugin and effect are host-provided modules, so the
+# plugin tree needs no node_modules.
+set -euo pipefail
+result="${1:-}"
+root="${CHECK_ROOT:-$PWD}"
+port=$(( 20000 + RANDOM % 20000 ))
+tmp="$CHECK_TMP"
+log="$tmp/requests.jsonl"
+topic="knowledge/plugin-tool-smoke"
+
+mkdir -p "$tmp/config/opencode/plugins" "$tmp/home/.agents/memory/knowledge" "$tmp/work"
+ln -sfn "$root/modules-hm/apps/opencode/memory" "$tmp/config/opencode/plugins/memory"
+printf '# smoke\n\n## TL;DR\nseeded by the plugin-tool check\n' > "$tmp/home/.agents/memory/$topic.md"
+printf '{ "$schema": "https://opencode.ai/config.json" }\n' > "$tmp/config/opencode/opencode.json"
+
+MOCK_PORT="$port" MOCK_LOG="$log" \
+  MOCK_SCENARIO="$root/.agents/verify/scenarios/memory-list.json" \
+  bun "$root/.agents/verify/mock_llm.ts" > "$tmp/mock.log" 2>&1 &
+mockpid=$!
+trap 'kill "$mockpid" 2>/dev/null || true' EXIT
+
+ready=""
+for _ in $(seq 1 40); do
+  if curl -fsS -m 1 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then
+    ready=1; break
+  fi
+  sleep 0.25
+done
+[ -n "$ready" ] || { echo "mock provider did not come up"; cat "$tmp/mock.log"; exit 1; }
+
+cfg="$tmp/cfg.json"
+jq -n --arg url "http://127.0.0.1:$port" \
+  '{provider:{mock:{npm:"@ai-sdk/openai-compatible",name:"mock",options:{baseURL:$url,apiKey:"MOCK"},models:{echo:{name:"Echo"}}}}}' > "$cfg"
+
+out=$(cd "$tmp/work" && OPENCODE_CONFIG="$cfg" HOME="$tmp/home" \
+  XDG_DATA_HOME="$tmp/data" XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" \
+  OPENCODE_DISABLE_AUTOUPDATE=1 \
+  timeout 90 "${VERIFY_OPENCODE:?VERIFY_OPENCODE is not set}" run --standalone --model mock/echo \
+  "list the global knowledge memory topics" 2>&1) || true
+printf '%s\n' "$out"
+
+# the plugin loaded: the model saw memory_list and called it
+printf '%s' "$out" | grep -q "memory_list" || { echo "memory_list was never advertised to the model (plugin not loaded?)"; exit 1; }
+# the tool executed: its own output (the seeded topic) went back to the provider
+grep -q "$topic" "$log" || { echo "the tool result never reached the provider"; head -c 400 "$log"; exit 1; }
+# and the scripted final turn completed after the tool result
+printf '%s' "$out" | grep -q "MEM-TOOL-OK" || { echo "the scripted final turn never arrived"; exit 1; }
+
+if [ -n "$result" ]; then
+  jq -n --arg t "$topic" \
+    '{message:"memory_list ran from the repo plugin and its result reached the model", evidence:{plugin:"agents-bridge", tool:"memory_list", result:$t}}' > "$result"
+fi
