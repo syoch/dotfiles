@@ -1,0 +1,103 @@
+# .github/workflows/ci.yml
+# Pull-request gate: the repository still evaluates everywhere and the two
+# prebuilt packages still build and report the versions nix/versions.json
+# pins. Nothing else is built — the system + home closures are ~29 GB
+# together, which does not fit a runner and is not needed to catch an option
+# that moved, a hash that drifted, or a version that fell out of step.
+#
+# Pull requests opened with GITHUB_TOKEN (the nightly bump) do not start
+# pull_request workflows, by design: bump.yml builds and verifies exactly
+# these two packages before it opens the PR, so its own run is the gate.
+name: ci
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+# Read-only: no secret is used anywhere here, and nothing is pushed.
+permissions:
+  contents: read
+
+# One run per pull request; a new push cancels the run it supersedes.
+concurrency:
+  group: ci-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  evaluate:
+    # Forks of this repository have no syoch/dotfiles flake to evaluate, and a
+    # draft is not ready to be judged (ready_for_review triggers this).
+    if: github.repository == 'syoch/dotfiles' && github.event.pull_request.draft == false
+    # Cold runner: flake inputs (~200 MB), evaluation of three configurations,
+    # then the two package builds (~450 MB of fixed-output downloads).
+    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      # Evaluation only, no build: every configuration has to reach a
+      # drvPath. That covers the whole module tree of each host (including the
+      # home-manager users inside sv01) without pulling a closure.
+      - name: Evaluate every configuration
+        run: |
+          set -euo pipefail
+          mapfile -t nixos < <(nix eval --json .#nixosConfigurations --apply builtins.attrNames | jq -r '.[]')
+          mapfile -t homes < <(nix eval --json .#homeConfigurations --apply builtins.attrNames | jq -r '.[]')
+          if [ "${#nixos[@]}" -eq 0 ] || [ "${#homes[@]}" -eq 0 ]; then
+            echo "::error::expected both nixosConfigurations and homeConfigurations"
+            exit 1
+          fi
+
+          for name in "${nixos[@]}"; do
+            drv="$(nix eval --raw ".#nixosConfigurations.${name}.config.system.build.toplevel.drvPath")"
+            echo "nixosConfigurations.${name}: ${drv}"
+          done
+          for name in "${homes[@]}"; do
+            drv="$(nix eval --raw ".#homeConfigurations.${name}.activationPackage.drvPath")"
+            echo "homeConfigurations.${name}: ${drv}"
+          done
+
+      # The two packages the bump touches, built for real: a moved hash or a
+      # broken wrapper fails here. The versions they report must match
+      # nix/versions.json, which is what the bump writes.
+      - name: Build opencode2 and openchamber
+        run: |
+          set -euo pipefail
+          start=$(date +%s)
+          oc="$(nix build --no-link --print-out-paths .#opencode2)"
+          ocm="$(nix build --no-link --print-out-paths .#openchamber)"
+          echo "build: $(( $(date +%s) - start ))s"
+
+          want="$(jq -r .opencode.version nix/versions.json)"
+          got="$("${oc}/bin/opencode" --version)"
+          echo "opencode --version: ${got}"
+          [ "${got}" = "opencode v${want}" ] ||
+            { echo "::error::opencode --version reported '${got}', nix/versions.json says ${want}"; exit 1; }
+
+          want="$(jq -r .openchamber.version nix/versions.json)"
+          got="$("${ocm}/bin/openchamber" --version)"
+          echo "openchamber --version: ${got}"
+          [ "${got}" = "${want}" ] ||
+            { echo "::error::openchamber --version reported '${got}', nix/versions.json says ${want}"; exit 1; }
+
+      # The cheap repository checks, run directly (the verify CLI would need
+      # its docker sandbox). nix-parse takes ~2s for the tree; skill-shape is
+      # pure bash. The remaining checks need services (ocdesk, mock-llm, the
+      # venue network) and stay on the development machine.
+      - name: Repository checks
+        run: |
+          set -euo pipefail
+          CHECK_ROOT="$PWD" .agents/checks/nix-parse/run
+          CHECK_ROOT="$PWD" .agents/checks/skill-shape/run
