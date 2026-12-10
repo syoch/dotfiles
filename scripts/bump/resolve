@@ -38,9 +38,6 @@ usage: scripts/bump/resolve --out FILE [options]
   --work DIR              scratch directory (default: mktemp -d)
   --bun PATH              bun binary for lockfile generation (default: bun in PATH)
   --openchamber VERSION   resolve this version instead of the registry latest
-  --opencode VERSION      pin opencode independently of @opencode/client
-  --allow-opencode-ahead  take the newest opencode release even when it is ahead
-                          of @openchamber/web's @opencode/client pin
   -h, --help              this text
 
 The plan's top-level "changed" is false when the versions file is already
@@ -54,8 +51,6 @@ out=
 work=
 bun=bun
 openchamber_version=
-opencode_version=
-allow_ahead=false
 
 while [ $# -gt 0 ]; do
   case $1 in
@@ -64,8 +59,6 @@ while [ $# -gt 0 ]; do
     --work) work=${2:?--work needs a value}; shift 2 ;;
     --bun) bun=${2:?--bun needs a value}; shift 2 ;;
     --openchamber) openchamber_version=${2:?--openchamber needs a value}; shift 2 ;;
-    --opencode) opencode_version=${2:?--opencode needs a value}; shift 2 ;;
-    --allow-opencode-ahead) allow_ahead=true; shift ;;
     -h | --help) usage; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
@@ -76,13 +69,6 @@ done
 for tool in jq nix curl tar git; do
   command -v "$tool" >/dev/null || die "$tool is required"
 done
-
-# --allow-opencode-ahead comes from a workflow_dispatch boolean, which arrives
-# as "true", "false" or "" depending on how the job was started.
-case "${allow_ahead,,}" in
-  true | yes | 1) allow_ahead=true ;;
-  *) allow_ahead=false ;;
-esac
 
 root=$(git rev-parse --show-toplevel) || die 'not inside a git repository'
 if [ -z "$work" ]; then
@@ -111,10 +97,6 @@ prefetch() { # $1 = url, $2 = description; sets PREFETCHED_{HASH,PATH}
     die "unexpected hash for $2: $PREFETCHED_HASH"
 }
 
-version_greater() { # is $1 newer than $2?
-  [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | tail -1)" = "$1" ]
-}
-
 # The node_modules hash of a fixed-output derivation can only come from Nix
 # itself, so build it once with a fake hash and read back what it produced.
 # packages/openchamber-prebuilt/default.nix takes the versions file and the
@@ -128,10 +110,11 @@ deps_hash() { # $1 = version, $2 = url, $3 = tarball hash, $4 = lockfile
   jq -n --arg version "$version" --arg url "$url" --arg hash "$hash" \
     --arg deps "$FAKE_HASH" \
     --arg op_version "$op_version" --arg op_url "$op_url" --arg op_hash "$op_hash" \
+    --arg bun_version "$bun_min" \
     '{
       openchamber: {version: $version, url: $url, hash: $hash, depsHash: $deps},
       opencode: {version: $op_version, url: $op_url, hash: $op_hash}
-    }' >"$versions"
+    } + (if $bun_version == "" then {} else {bun: {minVersion: $bun_version}} end)' >"$versions"
 
   cat >"$expr" <<NIX
 let
@@ -163,8 +146,11 @@ jq -e '.openchamber.version and .openchamber.hash and .opencode.version' \
   "$current" >/dev/null || die "$current does not look like a versions file"
 current_json=$(jq -c '{
   openchamber: {version: .openchamber.version, url: .openchamber.url, hash: .openchamber.hash, depsHash: .openchamber.depsHash},
-  opencode: {version: .opencode.version, url: .opencode.url, hash: .opencode.hash}
+  opencode: {version: .opencode.version, url: .opencode.url, hash: .opencode.hash},
+  bun: (.bun // null)
 }' "$current")
+# Policy value, not an upstream version: carried through unchanged.
+bun_min=$(jq -r '.bun.minVersion // ""' "$current")
 cur_oc_version=$(jq -r '.openchamber.version' <<<"$current_json")
 cur_oc_hash=$(jq -r '.openchamber.hash' <<<"$current_json")
 cur_oc_deps=$(jq -r '.openchamber.depsHash // ""' <<<"$current_json")
@@ -217,39 +203,10 @@ fi
 
 # --- target opencode ---------------------------------------------------------
 
+# opencode has no independent version: the pin is the only source, and
+# packages/openchamber-prebuilt fails its installCheck if they disagree.
 op_version=$pin
 op_source="the @opencode/client pin of $OPENCHAMBER_PACKAGE@$oc_version"
-if [ -n "$opencode_version" ]; then
-  [[ $opencode_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
-    die "--opencode expects X.Y.Z, got '$opencode_version'"
-  op_version=$opencode_version
-  op_source='--opencode'
-elif [ "$allow_ahead" = true ]; then
-  # The unauthenticated GitHub API allows 60 requests/hour per IP; shared CI
-  # runners often have none left. Use the job token when one is present.
-  auth=()
-  if [ -n "${GH_TOKEN:-}" ]; then
-    auth=(-H "Authorization: Bearer $GH_TOKEN")
-  elif [ -n "${GITHUB_TOKEN:-}" ]; then
-    auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
-  fi
-  latest=$(curl -fsSL --retry 3 --retry-delay 2 --max-time 30 \
-    -H 'Accept: application/vnd.github+json' "${auth[@]}" \
-    "https://api.github.com/repos/$OPENCODE_REPO/releases/latest" 2>"$work/opencode-latest.log" |
-    jq -r '.tag_name // empty' 2>/dev/null || true)
-  latest=${latest#v}
-  if [ -n "$latest" ] && version_greater "$latest" "$pin"; then
-    op_version=$latest
-    op_source="--allow-opencode-ahead ($latest is newer than the pin $pin)"
-  elif [ -n "$latest" ]; then
-    log "the latest opencode release ($latest) is not ahead of the pin ($pin); following the pin"
-  else
-    # --allow-opencode-ahead is an explicit request to consider newer releases;
-    # silently falling back to the pin would report "nothing to do" and skip
-    # the build without anyone noticing.
-    die "--allow-opencode-ahead was requested but the latest opencode release could not be read (see $work/opencode-latest.log)"
-  fi
-fi
 op_url="https://github.com/$OPENCODE_REPO/releases/download/v$op_version/opencode-linux-x64.tar.gz"
 
 if [ "$op_version" = "$cur_op_version" ] && [ -n "$cur_op_hash" ] && [ "$op_url" = "$cur_op_url" ]; then
@@ -320,6 +277,7 @@ jq -n \
   --argjson openchamber "$oc_target" \
   --argjson opencode "$op_target" \
   --argjson current "$current_json" \
+  --arg bunVersion "$bun_min" \
   --arg bunLock "$bun_lock" \
   --arg prTitle "bump: $joined" \
   --arg commitMessage "chore: bump $joined" \
@@ -329,6 +287,7 @@ jq -n \
     changed: $changed,
     openchamber: $openchamber,
     opencode: $opencode,
+    bun: (if $bunVersion == "" then null else {minVersion: $bunVersion} end),
     current: $current,
     bunLockPath: (if $bunLock == "" then null else $bunLock end),
     prTitle: $prTitle,

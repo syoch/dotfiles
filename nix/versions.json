@@ -9,5 +9,8 @@
     "version": "2.4.6",
     "url": "https://github.com/anomalyco/opencode/releases/download/v2.4.6/opencode-linux-x64.tar.gz",
     "hash": "sha256-/qAyNv6CXJ/N6+h53CJ9iAMVgGVnafs4dCzN18zpD6k="
+  },
+  "bun": {
+    "minVersion": "1.4.4"
   }
 }

@@ -13,10 +13,6 @@ on:
     - cron: "0 21 * * *" # 06:00 JST
   workflow_dispatch:
     inputs:
-      allow_opencode_ahead:
-        description: "openchamber が pin していない opencode も候補にする"
-        type: boolean
-        default: false
       dry_run:
         description: "push も PR 作成もしない（解決・適用・ビルドまで）"
         type: boolean
@@ -66,19 +62,13 @@ jobs:
       # bun.lock はビルドと同じ Bun（flake の unstable.bun）で作る。
       - name: Resolve upstream versions
         id: resolve
-        env:
-          ALLOW_AHEAD: ${{ inputs.allow_opencode_ahead }}
         run: |
           # runner.temp は job の env では使えないので、ここで後続ステップへ渡す
           WORK="${RUNNER_TEMP}/bump"
           echo "WORK=${WORK}" >> "$GITHUB_ENV"
           mkdir -p "$WORK"
-          args=(--current nix/versions.json --out "$WORK/plan.json")
-          if [ "$ALLOW_AHEAD" = "true" ]; then
-            args+=(--allow-opencode-ahead)
-          fi
           bun="$(nix build --no-link --print-out-paths .#openchamber.passthru.bun)/bin/bun"
-          scripts/bump/resolve "${args[@]}" --bun "$bun"
+          scripts/bump/resolve --current nix/versions.json --out "$WORK/plan.json" --bun "$bun"
           jq . "$WORK/plan.json"
           echo "changed=$(jq -r .changed "$WORK/plan.json")" >> "$GITHUB_OUTPUT"
 

@@ -61,12 +61,14 @@ oc_new=$(jq -r '.openchamber.version' "$plan")
 op_new=$(jq -r '.opencode.version' "$plan")
 pin=$(jq -r '.pin.version // empty' "$plan")
 pin_of=$(jq -r '.pin.of // empty' "$plan")
+bun_min=$(jq -r '.bun.minVersion // empty' "$plan")
 lock_src=$(jq -r '.bunLockPath // empty' "$plan")
 
 if [ "$body_only" != true ]; then
   # versions.json: fixed key order, so a bump is one changed line per value.
   mkdir -p "$(dirname "$file")"
-  jq '{
+  # bun.minVersion is a policy floor, not an upstream release: carry it over.
+  jq --arg bun "$bun_min" '{
     openchamber: {
       version: .openchamber.version,
       url: .openchamber.url,
@@ -78,7 +80,7 @@ if [ "$body_only" != true ]; then
       url: .opencode.url,
       hash: .opencode.hash
     }
-  }' "$plan" >"$file.tmp"
+  } + (if $bun == "" then {} else {bun: {minVersion: $bun}} end)' "$plan" >"$file.tmp"
   mv "$file.tmp" "$file"
   printf 'apply: wrote %s\n' "$file" >&2
 
@@ -137,10 +139,6 @@ result() { # check, value
     printf -- '- `opencode` follows `@opencode/client`, which `%s` pins to `%s`:\n' "$pin_of" "$pin"
     printf '  OpenChamber drives the OpenCode server it was built against, so the CLI\n'
     printf '  moves with its client rather than on its own.\n'
-    if [ "$op_new" != "$pin" ]; then
-      printf -- '- **opencode here is not the pin** (a manual version override was used);\n'
-      printf '  that pairing is not what upstream tests.\n'
-    fi
   fi
   printf -- '- `vscode` is not part of this bump: it comes from `nixpkgs-unstable`.\n\n'
 

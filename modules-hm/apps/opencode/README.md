@@ -192,6 +192,31 @@ After = network.target
 - Verify with `curl -s localhost:12002/api/opencode/compatibility` →
   `{"state":"compatible","version":"<the pinned version>",…}`.
 
+### Bumping
+
+`nix/versions.json` is the single input for the prebuilt pair: the derivations
+read it, nothing is hard-coded in Nix. The bump workflow rewrites that file
+(and `packages/openchamber-prebuilt/bun.lock` when the tarball moves).
+
+| Key | Meaning |
+|---|---|
+| `opencode` | version / url / hash of the CLI tarball (`opencode-linux-x64.tar.gz`) |
+| `openchamber` | version / url / hash / depsHash of the `@openchamber/web` npm tarball |
+| `bun` | `minVersion`: the minimum nixpkgs-unstable Bun the server runs on |
+
+Two rules are enforced by the build:
+
+- **opencode follows OpenChamber's pin.** The openchamber `installCheck`
+  compares `opencode.version` with the tarball's `@opencode/client`
+  dependency and fails with both versions when they differ (2.9.1 → 2.4.6).
+  Bumping opencode alone is not possible.
+- **Bun satisfies `bun.minVersion`** (eval-time assert), so a nixpkgs bump
+  cannot silently ship a Bun that crashes the server at startup.
+
+Bump by editing `nix/versions.json` only, then run
+`nix build .#opencode2 .#openchamber`: a stale hash is reported verbatim by
+the fixed-output derivation and can be pasted back.
+
 ## Roles (retired)
 
 Roles (named sessions in `agent_role`, `role_send`/`role_list` delivery) were

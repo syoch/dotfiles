@@ -25,10 +25,11 @@
 #
 # The version is not chosen here: nix/versions.json holds it together with the
 # release tarball's url/hash (scripts/bump/resolve updates all three in one go).
-# It must stay in step with @openchamber/web's @opencode/client pin — OpenChamber
+# opencode is subordinate to @openchamber/web's @opencode/client pin: OpenChamber
 # accepts any 2.x >= 2.2.4 (MINIMUM_OPENCODE_VERSION in
 # build/server/lib/opencode/compatibility.js), and the pin is what the bump
-# script follows.
+# script follows. packages/openchamber-prebuilt fails its installCheck when the
+# two disagree, so opencode cannot be bumped on its own.
 let
   versions = builtins.fromJSON (builtins.readFile versionsFile);
 in

@@ -33,9 +33,12 @@ Useful flags:
 | flag | effect |
 | --- | --- |
 | `resolve --openchamber 2.9.0` | resolve a specific openchamber instead of `latest` |
-| `resolve --opencode 2.4.7` | pin opencode independently of the `@opencode/client` pin |
-| `resolve --allow-opencode-ahead` | follow the newest opencode release even when it is ahead of the pin (not the supported pairing) |
 | `apply --body /tmp/pr.md --facts /tmp/facts.json` | render the pull request body from the plan plus measured build results |
+
+There is no flag for opencode: it always follows the `@opencode/client` pin of
+the openchamber release being resolved. `packages/openchamber-prebuilt` fails
+its `installCheck` when `nix/versions.json` disagrees with that pin, so an
+independent bump could not build anyway.
 
 ## What the numbers mean
 
@@ -48,6 +51,9 @@ Useful flags:
   `bun install --lockfile-only`. It is only regenerated when the tarball
   actually changed; re-resolving an unchanged tarball would only churn `^`
   ranges against today's registry.
+- `bun.minVersion` — a policy floor for the nixpkgs-unstable Bun, not an
+  upstream version. `resolve` copies it into the plan so `apply` keeps it in
+  `nix/versions.json`; it is raised by hand when the Bun requirement moves.
 
 ## Trying a version by hand
 

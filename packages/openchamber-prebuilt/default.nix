@@ -3,6 +3,7 @@
   stdenv,
   fetchurl,
   makeWrapper,
+  jq,
   bun,
   nodejs,
   git,
@@ -34,6 +35,10 @@
 # The runtime is nixpkgs-unstable's Bun: OpenChamber 2.9 requires Bun >= 1.4.4
 # (nixos-26.05's 1.3.13 starts the server, then dies with "Out of memory:
 # BigInt generated from this operation is too big").
+#
+# Version, URL and hash come from nix/versions.json (the bump workflow's only
+# input). The installCheck pins opencode2 to this tarball's @opencode/client
+# dependency, so opencode cannot be bumped on its own.
 let
   versions = builtins.fromJSON (builtins.readFile versionsFile);
   openchamber = versions.openchamber;
@@ -98,11 +103,17 @@ let
     opencode2
   ];
 in
+# A Bun older than the version OpenChamber was built against starts the server
+# and then dies on the first request handling path.
+assert lib.versionAtLeast bun.version versions.bun.minVersion;
 stdenv.mkDerivation {
   pname = "openchamber";
   inherit version src;
 
-  nativeBuildInputs = [ makeWrapper ];
+  nativeBuildInputs = [
+    makeWrapper
+    jq
+  ];
 
   unpackPhase = ''
     runHook preUnpack
@@ -151,6 +162,17 @@ stdenv.mkDerivation {
     got="$("$out/bin/openchamber" --version)"
     if [ "$got" != "${version}" ]; then
       echo "openchamber --version returned '$got', expected '${version}'" >&2
+      exit 1
+    fi
+
+    # opencode follows OpenChamber's pin (@opencode/client, the same version the
+    # tarball's bundled OpenCode server ships). A bump of one without the other
+    # fails here instead of at runtime.
+    pinned="$(jq -r '.dependencies["@opencode/client"]' "$out/lib/openchamber/package.json")"
+    if [ "$pinned" != "${versions.opencode.version}" ]; then
+      echo "openchamber ${version} pins @opencode/client $pinned," >&2
+      echo "but nix/versions.json has opencode.version ${versions.opencode.version}" >&2
+      echo "bump them together" >&2
       exit 1
     fi
     runHook postInstallCheck
