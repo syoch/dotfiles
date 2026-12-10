@@ -10,7 +10,7 @@
     "dist"
   ],
   "dependencies": {
-    "@opencode/plugin": "^2.4.3",
+    "@opencode/plugin": "^2.5.1",
     "effect": "^4.1.0"
   },
   "devDependencies": {
