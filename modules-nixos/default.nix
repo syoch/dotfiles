@@ -14,5 +14,6 @@
     ./nfs-server.nix
     ./smb-server.nix
     ./servers.nix
+    ./cachix.nix
   ];
 }
