@@ -225,8 +225,16 @@ if [ -n "$opencode_version" ]; then
   op_version=$opencode_version
   op_source='--opencode'
 elif [ "$allow_ahead" = true ]; then
+  # The unauthenticated GitHub API allows 60 requests/hour per IP; shared CI
+  # runners often have none left. Use the job token when one is present.
+  auth=()
+  if [ -n "${GH_TOKEN:-}" ]; then
+    auth=(-H "Authorization: Bearer $GH_TOKEN")
+  elif [ -n "${GITHUB_TOKEN:-}" ]; then
+    auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
+  fi
   latest=$(curl -fsSL --retry 3 --retry-delay 2 --max-time 30 \
-    -H 'Accept: application/vnd.github+json' \
+    -H 'Accept: application/vnd.github+json' "${auth[@]}" \
     "https://api.github.com/repos/$OPENCODE_REPO/releases/latest" 2>"$work/opencode-latest.log" |
     jq -r '.tag_name // empty' 2>/dev/null || true)
   latest=${latest#v}
@@ -236,7 +244,10 @@ elif [ "$allow_ahead" = true ]; then
   elif [ -n "$latest" ]; then
     log "the latest opencode release ($latest) is not ahead of the pin ($pin); following the pin"
   else
-    log 'warning: could not read the latest opencode release; following the pin'
+    # --allow-opencode-ahead is an explicit request to consider newer releases;
+    # silently falling back to the pin would report "nothing to do" and skip
+    # the build without anyone noticing.
+    die "--allow-opencode-ahead was requested but the latest opencode release could not be read (see $work/opencode-latest.log)"
   fi
 fi
 op_url="https://github.com/$OPENCODE_REPO/releases/download/v$op_version/opencode-linux-x64.tar.gz"
