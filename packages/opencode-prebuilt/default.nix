@@ -19,16 +19,21 @@
 # it with the runtime bits the source build adds (ripgrep on PATH, wayland for
 # OpenTUI clipboard images, no auto-update).
 #
-# Keep the version in step with @openchamber/web's @opencode/client pin:
-# OpenChamber 2.9.1 pins @opencode/client 2.4.6 and accepts any 2.x >= 2.2.4
-# (MINIMUM_OPENCODE_VERSION in build/server/lib/opencode/compatibility.js).
+# Version, URL and hash come from nix/versions.json (the bump workflow's only
+# input). opencode is subordinate to OpenChamber's pin: @openchamber/web pins
+# @opencode/client, and packages/openchamber-prebuilt fails its installCheck
+# when the two disagree. OpenChamber 2.9.1 pins 2.4.6 and accepts any 2.x >=
+# 2.2.4 (MINIMUM_OPENCODE_VERSION in build/server/lib/opencode/compatibility.js).
+let
+  versions = builtins.fromJSON (builtins.readFile ../../nix/versions.json);
+  release = versions.opencode;
+in
 stdenv.mkDerivation (finalAttrs: {
   pname = "opencode";
-  version = "2.4.6";
+  inherit (release) version;
 
   src = fetchurl {
-    url = "https://github.com/anomalyco/opencode/releases/download/v${finalAttrs.version}/opencode-linux-x64.tar.gz";
-    hash = "sha256-/qAyNv6CXJ/N6+h53CJ9iAMVgGVnafs4dCzN18zpD6k=";
+    inherit (release) url hash;
   };
 
   nativeBuildInputs = [
