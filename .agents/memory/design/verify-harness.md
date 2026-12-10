@@ -5,13 +5,13 @@
 # 検証ハーネス設計（verify） — 2026-10-18（正本）
 
 dotfiles が所有する検証ハーネス（`verify` CLI ＋ `.agents/checks/`）の設計と実装計画。
-ocdesk / procon などの repo も同じ CLI を使う（runner は dotfiles が配布）。
+procon などの repo も同じ CLI を使う（runner は dotfiles が配布）。
 関連: global memory `design/verify-harness`（決定の要約・実測）、`design/agent-harness-feedback`（改善バックログ）、
 スキル `opencode/verify-checks` / `nix/bun-binary-store-loader`。
 
 ## 1. 目的
 - 検証を**メッセージの散文ではなくリポジトリの成果物**にする（そのまま回帰テスト・品質担保に使う）。
-- 依頼と確認を短くする: `依頼: deploy: ocdesk@<sha> / verify: <check>` → `応答: done / verify: PASS（証跡）`。
+- 依頼と確認を短くする: `依頼: deploy: <repo>@<sha> / verify: <check>` → `応答: done / verify: PASS（証跡）`。
 - **後始末を構造的に不要にする**（隔離・作業場の一括破棄）。
 
 ## 2. 用語（混同しない）
@@ -50,8 +50,8 @@ ocdesk / procon などの repo も同じ CLI を使う（runner は dotfiles が
 | **check（verify 本体）** | 変更が壊していないか（自インスタンス・自データ） | する |
 | **health（別コマンド）** | 実マシンが期待状態か（実サーバ/DB を読む） | **しない** |
 
-再分類（現行 5 本）: `nix-parse`→check / `plugin-load`→check（私有インスタンス版）/
-`roles`→**bun test**（関数直呼び）/ `ocdesk-catalog`→check（インスタンス起動）/ `nextcloud-auth`→**health**。
+再分類（現行 4 本）: `nix-parse`→check / `plugin-load`→check（私有インスタンス版）/
+`roles`→**bun test**（関数直呼び）/ `nextcloud-auth`→**health**。
 
 ### 3.3 隔離の実装（コンテナ 1 機構・alpine ベース）
 ```
@@ -107,7 +107,7 @@ docker run --rm --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp \
 
 ## 4. 実装済み（2026-10-17〜18）
 - `verify` CLI v2 ＋ HM 配線 ＋ `components/home/syoch/default.nix` で enable。
-- dotfiles の checks 5 本。実測 `verify: nextcloud-auth=pass nix-parse=pass ocdesk-catalog=pass plugin-load=pass roles=pass`。
+- dotfiles の checks 4 本。実測 `verify: nextcloud-auth=pass nix-parse=pass plugin-load=pass roles=pass`。
 - `packages/opencode2.nix` のローダ修正 ＋ `flake.nix` のイメージ整理。
 - 記録: global memory `design/verify-harness` / `knowledge/bun-binary-store-loader`、スキル `opencode/verify-checks` / `nix/bun-binary-store-loader`。
 - Deck（board 5）に改善カード 24 枚、P1 の 2 枚を Done、6 枚に実装コメント。
@@ -215,12 +215,12 @@ docker run --rm --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp \
 - `<name>/health` マーカーで **`verify health`（ambient 専用・ゲートにしない）** に分離。既定の `verify` は health を実行しない。
 - 再分類の結果:
   - **hermetic（既定の `verify`）**: `nix-parse`、`role-registry`（新規）
-  - **health**: `plugin-load` / `roles` / `nextcloud-auth` / `ocdesk-catalog`
+  - **health**: `plugin-load` / `roles` / `nextcloud-auth`
 - `role-registry` は `modules-hm/apps/opencode/role-registry.test.ts`（bun test、4 tests / 12 assertions）。
   `role-registry.ts` は plugin ランタイム非依存の純モジュールなので、`OPENCODE_DB` を `$CHECK_TMP` に向けて
   **一時 DB** でテストできる（`DB_PATH` は import 時に評価されるため、動的 import の前に env を設定する）。
 - 実測: `verify`（既定）→ `nix-parse=pass role-registry=pass`（実サーバ/実 DB に触れない）。
-  `verify health` → `nextcloud-auth / ocdesk-catalog / plugin-load / roles` が pass。
+  `verify health` → `nextcloud-auth / plugin-load / roles` が pass。
 - 注: 「実サーバを止めても pass」の実測はできない（自分がそのサーバ上で動いているため）。
   代わりに**既定の実行集合が hermetic のみ**であることを構造で担保している（`--network none` も実測済み）。
 
@@ -369,7 +369,7 @@ DECK-SHARED-AND-RELAYED
 
 ### これで設計（project memory の Phase 0–5）が一通り実装・検証された
 - hermetic なチェック（サンドボックス）: mock-llm-toolcall / mock-llm-turn / nix-parse / role-registry / venue-reachable
-- ambient な health: plugin-load / roles / nextcloud-auth / ocdesk-catalog
+- ambient な health: plugin-load / roles / nextcloud-auth
 - 統合/E2E: `nix build .#checks.x86_64-linux.nc-venue`（venue 導出 ＋ 本物のツール ＋ E2E）
 
 ## 訂正と簡素化: opencode2 のインタプリタを store の ld.so に patch（2026-10-18, commit `b4cb4dc`）

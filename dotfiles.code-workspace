@@ -12,9 +12,6 @@
 		{
 			"path": "../infrastructure"
 		},
-		{
-			"path": "../ocdesk"
-		}
 	],
 	"settings": {
 		"nix.serverSettings": {

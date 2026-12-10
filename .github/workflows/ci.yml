@@ -47,29 +47,10 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
-      # syoch/ocdesk is a private flake input; the job token cannot read it.
-      # A read-only PAT (Contents: read on that repository) turns the
-      # configuration evaluation on; without it the evaluation is skipped
-      # rather than failed, so a PR still gets the package checks.
-      - name: Access to private flake inputs
-        id: private
-        env:
-          NIX_ACCESS_TOKEN: ${{ secrets.NIX_ACCESS_TOKEN }}
-        run: |
-          set -euo pipefail
-          if [ -z "${NIX_ACCESS_TOKEN:-}" ]; then
-            echo "::warning::NIX_ACCESS_TOKEN is not set; skipping configuration evaluation (syoch/ocdesk is private)"
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "access-tokens = github.com=${NIX_ACCESS_TOKEN}" | sudo tee -a /etc/nix/nix.conf >/dev/null
-          echo "available=true" >> "$GITHUB_OUTPUT"
-
       # Evaluation only, no build: every configuration has to reach a
       # drvPath. That covers the whole module tree of each host (including the
       # home-manager users inside sv01) without pulling a closure.
       - name: Evaluate every configuration
-        if: steps.private.outputs.available == 'true'
         run: |
           set -euo pipefail
           mapfile -t nixos < <(nix eval --json .#nixosConfigurations --apply builtins.attrNames | jq -r '.[]')
@@ -113,8 +94,8 @@ jobs:
 
       # The cheap repository checks, run directly (the verify CLI would need
       # its docker sandbox). nix-parse takes ~2s for the tree; skill-shape is
-      # pure bash. The remaining checks need services (ocdesk, mock-llm, the
-      # venue network) and stay on the development machine.
+      # pure bash. The remaining checks need services (mock-llm, the venue
+      # network) and stay on the development machine.
       - name: Repository checks
         run: |
           set -euo pipefail
