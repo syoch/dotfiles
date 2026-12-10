@@ -14,7 +14,7 @@ auto-generated from tool-call patterns.
 | `memory-tool` | Long-term memory tools at project/global scope |
 | `global-agents` | Global behavioral rules file (`AGENTS.md`) |
 | `free-fallback` | Export `OCDESK_URL` to the opencode service so the ocdesk free-fallback plugin can reach the control plane |
-| `openchamber` | OpenChamber web UI as a systemd user service (from the upstream openchamber flake), spawns its own pinned opencode-cli on port 12002 |
+| `openchamber` | OpenChamber web UI as a systemd user service (prebuilt npm tarball), runs its bundled OpenCode server (2.4.6) on port 12002 |
 
 ## What's enabled
 
@@ -33,8 +33,8 @@ agent itself per the global AGENTS.md §4 flow.
 
 ## OpenCode 2.x plugin and tool layout
 
-The harness targets **OpenCode 2.x** (the `opencode-cli` pinned by the
-upstream openchamber flake), where the
+The harness targets **OpenCode 2.x** (the prebuilt release binary in
+`packages/opencode-prebuilt`, exposed as `opencode2`), where the
 plugin API is a different contract: V1 plugin implementations do not run, hooks
 are registered on a domain (`ctx.session.hook("context", …)` instead of
 `experimental.chat.system.transform`), and `.opencode/tools/*.ts` files are no
@@ -203,14 +203,19 @@ recovers.
 
 ## OpenChamber (second web UI)
 
-OpenChamber comes from the upstream `github:openchamber/openchamber` flake,
-consumed as an input with its `overlays.default` applied (in `flake.nix`).
-Upstream packages it with `bun2nix` from its committed `bun.lock`, so no local
-lockfile or `npmDepsHash` is maintained here. The upstream flake also pins a
-matching OpenCode CLI tag.
+OpenChamber comes from the published npm tarball `@openchamber/web`
+(`packages/openchamber-prebuilt`), which already contains the vite output. The
+runtime dependencies are a fixed-output derivation (`bun install
+--production` against the committed `bun.lock`) and the CLI runs on
+nixpkgs-unstable's Bun (>= 1.4.4). Replacing the upstream source build turned
+an ~65-minute rebuild per bump into ~20 seconds.
 
-`hm-module.opencode.openchamber` adds a `systemd.user.services.openchamber` unit
-that lets OpenChamber spawn its own pinned opencode-cli:
+The tarball also ships OpenChamber's bundled OpenCode server (2.4.6, the
+version its `@opencode/client` pin expects), so a spawned instance does not
+need the `opencode2` binary — which still sits on the service PATH for any
+explicit CLI calls.
+
+`hm-module.opencode.openchamber` adds a `systemd.user.services.openchamber` unit:
 
 ```
 ExecStart = <openchamber>/bin/openchamber serve --port 12002 --foreground
@@ -224,7 +229,7 @@ After = network.target
 - It proxies the loopback API and therefore needs the same basic auth password.
 - Loopback only; the UI password (`OPENCHAMBER_UI_PASSWORD`) is left unset.
 - Verify with `curl -s localhost:12002/api/opencode/compatibility` →
-  `{"state":"compatible","version":"2.0.32",…}`.
+  `{"state":"compatible","version":"2.4.6",…}`.
 
 ## Roles (retired)
 
@@ -312,6 +317,7 @@ hm-module.opencode.agents.enable = false;
 - `free-fallback.ts` (at `~/.config/opencode/plugins/`) - the ocdesk V2 plugin, bundled by `flake.nix` and placed by ocdesk's home-manager module, not a file in this repo
 - `modules-hm/apps/opencode/AGENTS.global.md` - global behavioral rules
 - `config/agents/**` - user-scope catalog (~/.agents)
-- `flake.nix` - the upstream `openchamber` flake input + overlay; supplies both
-  `openchamber` and the pinned `opencode-cli` (exposed as `opencode2`)
+- `packages/opencode-prebuilt`, `packages/openchamber-prebuilt` - the prebuilt
+  OpenCode CLI and OpenChamber, wired into the overlay in `flake.nix` as
+  `opencode2` and `openchamber`
 - `components/home/syoch/default.nix` - enables the harness
