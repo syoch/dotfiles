@@ -133,8 +133,22 @@ jobs:
           echo "build + verification: ${seconds}s"
 
       # 版の変更が HM の評価を壊していないこと（ビルドはしない）。
+      - name: Access to private flake inputs
+        id: private
+        env:
+          NIX_ACCESS_TOKEN: ${{ secrets.NIX_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NIX_ACCESS_TOKEN:-}" ]; then
+            echo "::warning::NIX_ACCESS_TOKEN is not set; skipping the Home Manager evaluation (syoch/ocdesk is private)"
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "access-tokens = github.com=${NIX_ACCESS_TOKEN}" | sudo tee -a /etc/nix/nix.conf >/dev/null
+          echo "available=true" >> "$GITHUB_OUTPUT"
+
       - name: Home Manager activation package still evaluates
-        if: steps.resolve.outputs.changed == 'true'
+        if: steps.resolve.outputs.changed == 'true' && steps.private.outputs.available == 'true'
         run: |
           nix eval --raw .#homeConfigurations.syoch.config.home.activationPackage.drvPath >/dev/null
 
