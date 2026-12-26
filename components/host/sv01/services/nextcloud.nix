@@ -19,23 +19,24 @@
 
   services.nextcloud = {
     enable = true;
-    package = pkgs.nextcloud35;
+
     hostName = config.servers.hosts."nextcloud".fqdn;
     database.createLocally = true;
     config.dbtype = "pgsql";
     settings.datadirectory = "/srv/NAS/nextcloud";
-    maxUploadSize = "2G";
+    maxUploadSize = "16G";
     phpExtraExtensions = all: [
       all.pdlib
       all.bz2
       all.smbclient
       all.imagick
     ];
-    phpOptions = {
-      "max_execution_time" = "7200";
-      "max_input_time" = "7200";
-      "opcache.interned_strings_buffer" = "32";
-    };
+    phpOptions."max_execution_time" = "7200";
+    phpOptions."max_input_time" = "7200";
+    phpOptions."opcache.interned_strings_buffer" = "32";
+    fastcgiTimeout = 3600;
+
+    package = pkgs.nextcloud35;
     extraApps = {
       inherit (pkgs.nextcloud35Packages.apps) calendar tasks whiteboard;
       inherit (pkgs.nextcloud35Packages.apps) deck;
@@ -56,6 +57,22 @@
     ];
     settings.maintenance_window_start = 18;
     settings.overwriteprotocol = "https";
+    # 動画サムネイル (OC\Preview\Movie) を有効化。ffmpeg は PATH 経由でも見つかるが明示指定する。
+    settings.ffmpeg = "/run/current-system/sw/bin/ffmpeg";
+    settings.enabledPreviewProviders = [
+      "OC\\Preview\\PNG"
+      "OC\\Preview\\JPEG"
+      "OC\\Preview\\GIF"
+      "OC\\Preview\\BMP"
+      "OC\\Preview\\XBitmap"
+      "OC\\Preview\\Krita"
+      "OC\\Preview\\WebP"
+      "OC\\Preview\\MarkDown"
+      "OC\\Preview\\TXT"
+      "OC\\Preview\\OpenDocument"
+      "OC\\Preview\\PDF"
+      "OC\\Preview\\Movie"
+    ];
     https = true;
   };
 
