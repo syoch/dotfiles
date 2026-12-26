@@ -9,6 +9,7 @@ let
   cfg = config.hm-module.opencode;
   dotfiles = "${config.home.homeDirectory}/dotfiles";
   opencodeSrc = "${dotfiles}/modules-hm/apps/opencode";
+
 in
 {
   options.hm-module.opencode = {
@@ -18,33 +19,12 @@ in
       default = pkgs.opencode;
       description = "The opencode package to use.";
     };
-
-    tasks = {
-      enable = mkEnableOption "opencode tasks tool (tmux-backed background tasks)";
-    };
-
     agents = {
       enable = mkEnableOption ''
         .agents catalog management + bridge plugin.
         Symlinks ~/.agents to config/agents, enables agents_* tools for
         catalog management, and activates agents-bridge plugin that scans
         SKILL.md trees and injects a compact catalog block into the system prompt.
-      '';
-    };
-
-    design-agent = {
-      enable = mkEnableOption ''
-        design agent: consult-only primary agent for design discussions
-        (requirements elicitation, logic/architecture design, tradeoff
-        analysis). Never implements or pushes toward implementation; records
-        settled design decisions via the memory tool (design/<topic>).
-      '';
-    };
-
-    lead-agent = {
-      enable = mkEnableOption ''
-        lead agent: project lead that plans, delegates to background subagents,
-        and accepts results by machine check. Does not do the work itself.
       '';
     };
 
@@ -100,13 +80,6 @@ in
       };
     };
 
-    restart = {
-      enable = mkEnableOption ''
-        the server-restart tool (restart.v2.ts). Restarts opencode.service via
-        a detached helper and resumes the calling session afterwards.
-      '';
-    };
-
     verify = {
       enable = mkEnableOption ''
         the `verify` CLI (packages/verify.nix). Runs the checks a repository
@@ -128,9 +101,13 @@ in
   };
 
   config = mkIf cfg.enable {
+    hm-module.playwright-mcp.enable = true;
+    hm-module.opencode.inferhub.enable = true;
+
     programs.opencode = {
       enable = true;
       package = cfg.package;
+      enableMcpIntegration = true;
       settings = {
         experimental.subagent_depth = 3;
         experimental.full_codemode = true;
@@ -145,139 +122,25 @@ in
         permission = {
           webfetch = "allow";
           websearch = "allow";
-        }
-        // lib.optionalAttrs cfg.memory-tool.enable {
-          # long-term memory custom tools (memory_*) run without per-use prompts
           "memory_*" = "allow";
         };
-
-        providers.logfare = {
-          name = "logfare";
-          package = "@opencode/ai/providers/openai-compatible";
-          settings.baseURL = "https://logfare.ai/v1";
-
-          models."deepseek-v4.1-flash" = {
-            name = "DeepSeek V4.1 Flash (Logfare)";
-            limit.context = 1048576;
-            limit.output = 393216;
-          };
-
-          models."qwen4-max" = {
-            name = "Qwen4 Max (Logfare)";
-            limit.context = 1000000;
-            limit.output = 131072;
-          };
-          models."minimax-m3.1-flash" = {
-            name = "MiniMax M3.1 Flash (Logfare)";
-            limit.context = 1048576;
-            limit.output = 524288;
-          };
-
-          models."gpt-6.2-astra" = {
-            name = "GPT 6.2 Astra (Logfare)";
-            limit.context = 1050000;
-            limit.output = 128000;
-          };
-
-          models."gpt-6.2-sol" = {
-            name = "GPT 6.2 Sol (Logfare)";
-            limit.context = 1050000;
-            limit.output = 128000;
-          };
-
-          models."Grok 4.7" = {
-            name = "Grok 4.7 (Logfare)";
-            limit.context = 500000;
-            limit.output = 450000;
-          };
-
-          models."kimi-k3.1-pro" = {
-            name = "Kimi K3.1 Pro (Logfare)";
-            limit.context = 1048576;
-            limit.output = 943718;
-          };
-
-          models."stealth/autistic-parrot" = {
-            name = "Autistic parrot (Logfare)";
-            limit.context = 24576;
-            limit.output = 24576;
-          };
-
-          models."auto".modelID = "logfare/auto";
-          models."auto".name = "Auto (Logfare)";
-          models."auto".limit.context = 1048576;
-        };
-
-        mcp.servers.playwright = {
-          type = "remote";
-          url = "http://localhost:8931/mcp";
-          disabled = true;
-        };
-        mcp.servers.ghidra = {
-          type = "remote";
-          url = "http://ghidra.syoch.org:8931/mcp";
-        };
-        mcp.servers.wine = {
-          type = "remote";
-          url = "http://wine.syoch.org:8932/mcp";
-        };
-
       };
+    };
+
+    programs.mcp.enable = true;
+    programs.mcp.servers."ghidra" = {
+      enabled = true;
+      url = "http://ghidra.syoch.org:8931/mcp";
+    };
+    programs.mcp.servers."wine" = {
+      enabled = true;
+      url = "http://wine.syoch.org:8932/mcp";
     };
 
     # `verify` — repository check runner (see hm-module.opencode.verify).
     # Checks are declared in each repository under .agents/checks/<name>/run.
     # sqlite3 backs scripts/ocdb (read-only inspection of the opencode DB).
     home.packages = [ pkgs.sqlite ] ++ optionals cfg.verify.enable [ cfg.verify.package ];
-
-    systemd.user.services.chromium-cdp = {
-      Unit.Description = "Chromium CDP Server";
-      Service = {
-        ExecStart =
-          let
-            chromium-headless = "${pkgs.chromium}/bin/chromium --headless --remote-debugging-port=9222 --user-data-dir=%h/.cache/chromium-cdp --no-first-run --disable-gpu --no-sandbox";
-            chromium-headed = "${pkgs.chromium}/bin/chromium --remote-debugging-port=9222 --user-data-dir=%h/.cache/chromium-cdp --no-first-run --no-sandbox";
-          in
-          "${pkgs.bash}/bin/bash -c 'if [ \"$CHROMIUM_HEADED\" = \"1\" ]; then exec ${chromium-headed}; else exec ${chromium-headless}; fi'";
-        Restart = "on-failure";
-        RestartSec = 5;
-      };
-      Install.WantedBy = [ "default.target" ];
-    };
-
-    systemd.user.services.chromium-cdp-restart = {
-      Unit.Description = "Restart the shared CDP browser (reap zombie service workers)";
-      Service = {
-        Type = "oneshot";
-        ExecStart = "${pkgs.systemd}/bin/systemctl --user restart chromium-cdp.service";
-      };
-    };
-    systemd.user.timers.chromium-cdp-restart = {
-      Unit.Description = "Daily restart of the shared CDP browser";
-      Timer = {
-        OnCalendar = "*-*-* 03:00:00";
-        Persistent = false;
-      };
-      Install.WantedBy = [ "timers.target" ];
-    };
-
-    # Playwright MCP server, always-on with HTTP transport (:8931).
-    # Attaches every browser session to the shared chromium-cdp instance.
-    # Provisioned by home.activation.opencodeMcp (~/.local/share/opencode-mcp);
-    # store node binary is used because the user service PATH lacks node.
-    systemd.user.services.playwright-mcp = {
-      Unit = {
-        Description = "Playwright MCP Server (HTTP transport)";
-        Requires = [ "chromium-cdp.service" ];
-        After = [ "chromium-cdp.service" ];
-      };
-      Service = {
-        ExecStart = "${pkgs.nodejs}/bin/node ${config.home.homeDirectory}/.local/share/opencode-mcp/node_modules/@playwright/mcp/cli.js --port 8931 --cdp-endpoint http://localhost:9222";
-        Restart = "on-failure";
-        RestartSec = 5;
-      };
-      Install.WantedBy = [ "default.target" ];
-    };
 
     systemd.user.services.opencode = {
       Unit = {
@@ -333,6 +196,7 @@ in
           "LANG=C.UTF-8"
           "NODE_ENV=production"
           "OPENCODE_SERVER_PASSWORD=${cfg.serverPassword}"
+          "OPENCHAMBER_UI_PASSWORD=syoch-oc" # temporary password (should not be commited).
         ];
         Restart = "on-failure";
         RestartSec = 5;
@@ -355,12 +219,6 @@ in
       (mkIf cfg.global-agents.enable {
         ".config/opencode/AGENTS.md".source = config.lib.file.mkOutOfStoreSymlink ./AGENTS.global.md;
       })
-
-      # lead agent (project lead: plans and delegates, does not do the work)
-      (mkIf cfg.lead-agent.enable {
-        ".config/opencode/agents/lead.md".source = config.lib.file.mkOutOfStoreSymlink ./agents/lead.md;
-      })
-
     ];
 
     # ── Imperative activation scripts ──────────────────────────────────
@@ -406,31 +264,11 @@ in
     # realpath (this repo) — expose the config-dir node_modules there so
     # runtime imports like '@opencode-ai/plugin' keep resolving.
     home.activation.opencodeNodeModules =
-      mkIf (cfg.tasks.enable || cfg.agents.enable || cfg.memory-tool.enable)
+      mkIf (cfg.enable || cfg.agents.enable || cfg.memory-tool.enable)
         (
           lib.hm.dag.entryAfter [ "writeBoundary" ] ''
             ln -sfn "$HOME/.config/opencode/node_modules" "./node_module"
           ''
         );
-
-    # Ensure @playwright/mcp is installed for the playwright-mcp.service.
-    # IMPORTANT: this lives in its own prefix (~/.local/share/opencode-mcp),
-    # NOT in ~/.config/opencode/package.json — opencode rewrites that file on
-    # startup and strips dependencies it does not manage itself.
-    # The package.json is written via node (no shell heredoc: indented
-    # terminators inside the Nix string silently swallow the rest of the
-    # activation script).
-    # Provisions the @playwright/mcp npm package used by
-    # playwright-mcp.service.
-    home.activation.opencodeMcp = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-      mkdir -p "$HOME/.local/share/opencode-mcp"
-      if [ ! -f "$HOME/.local/share/opencode-mcp/package.json" ]; then
-        ${pkgs.nodejs}/bin/node -e 'require("fs").writeFileSync(process.env.HOME + "/.local/share/opencode-mcp/package.json", JSON.stringify({ type: "module", dependencies: { "@playwright/mcp": "latest" }, devDependencies: {} }, null, 2) + "\n")'
-      fi
-
-      if [ ! -d "$HOME/.local/share/opencode-mcp/node_modules/@playwright/mcp" ]; then
-        ${lib.getExe pkgs.bun} install --cwd "$HOME/.local/share/opencode-mcp" --no-save
-      fi
-    '';
   };
 }
