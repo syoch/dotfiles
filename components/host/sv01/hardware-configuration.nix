@@ -36,4 +36,14 @@
 
   nixpkgs.hostPlatform = lib.mkDefault "x86_64-linux";
   hardware.cpu.intel.updateMicrocode = lib.mkDefault config.hardware.enableRedistributableFirmware;
+
+  # Ugreen/RTL9210 (0bda:9210) の USB3(UAS) は書き込み中にリンクが落ちる既知バグ。
+  # UAS を無効化して usb-storage (BOT) に固定する。USB2 では元から BOT なので影響なし。
+  boot.kernelParams = [ "usb_storage.quirks=0bda:9210:u" ];
+
+  # DisplayLink の cdc_ncm は既定の 16KiB NTB だと LAN が 200Mbps 程度で頭打ちになる。
+  # デバイスが対応する上限 (dwNtbInMaxSize=64511) まで広げる。
+  services.udev.extraRules = ''
+    ACTION=="add|move", SUBSYSTEM=="net", ENV{ID_USB_VENDOR_ID}=="17e9", ENV{ID_NET_DRIVER}=="cdc_ncm", ATTR{cdc_ncm/rx_max}="64511", ATTR{cdc_ncm/tx_max}="64511"
+  '';
 }

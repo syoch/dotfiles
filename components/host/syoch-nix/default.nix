@@ -97,8 +97,11 @@
     nspr
   ];
 
+  # なんか
+  # Allwinner FEL
   services.udev.extraRules = ''
     SUBSYSTEMS=="usb", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="374b", MODE="0666"
+    SUBSYSTEM=="usb", ATTR{idVendor}=="1f3a", ATTR{idProduct}=="efe8", GROUP="dialout", MODE="0664"
   '';
 
   services.resolved.enable = false;
@@ -115,25 +118,17 @@
         upstream = "https://one.one.one.one/dns-query";
         ips = [
           "1.1.1.1"
-          "1.0.0.1"
+          "2606:4700:4700::1001"
         ];
       };
       #Enable Blocking of certain domains.
       blocking = {
         denylists = {
-          #Adblocking
           ads = [ "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts" ];
-          #Another filter for blocking adult sites
-          adult = [ "https://blocklistproject.github.io/Lists/porn.txt" ];
-          #You can add additional categories
         };
         #Configure what block categories are used
         clientGroupsBlock = {
           default = [ "ads" ];
-          kids-ipad = [
-            "ads"
-            "adult"
-          ];
         };
       };
     };
@@ -142,10 +137,13 @@
   services.dnsmasq = {
     enable = true;
     settings.bind-interfaces = true;
+    settings.no-resolv = true;
     settings.interface = "lo";
     servers = [
       "/syoch.org/10.42.0.1"
+      "2606:4700:4700::1001"
       "127.0.0.1#54"
+      # "1.1.1.1"
     ];
   };
 
@@ -155,6 +153,7 @@
       "code.syoch.org"
       "vnc.syoch.org"
     ];
+    "100.96.100.1" = ["opencode-sv01.syoch.org"];
   };
 
   services.nginx.enable = true;
@@ -227,8 +226,29 @@
     pkgs.dnsutils
     pkgs.lsof
     pkgs.ripgrep
-    pkgs.davfs2
   ];
+
+  services.davfs2.enable = true;
+  # davfs2 の WebDAV LOCK が NextCloud の既存ロックと衝突 (423) するため無効化
+  services.davfs2.settings.globalSection.use_locks = false;
+  # 開きっぱなしの大きな動画で既定 50MiB のキャッシュが枯渇して固まるのを防ぐ
+  services.davfs2.settings.globalSection.cache_size = 16384;
+  # ディレクトリ一覧の PROPFIND をまとめて減らす
+  services.davfs2.settings.globalSection.gui_optimize = true;
+  # サーバ側の MOVE 結合などが遅いときの待ち時間を延ばす
+  services.davfs2.settings.globalSection.read_timeout = 300;
+  # マウント中のファイル情報がメモリに蓄積して遅くなるのを定期清掃
+  services.davfs2.settings.globalSection.minimize_mem = true;
+  # 582 ファイルに対する既定 1024 エントリでは心許ないので拡大 (2 のべき乗)
+  services.davfs2.settings.globalSection.table_size = 8192;
+  # ディレクトリ情報の再取得間隔を延ばして PROPFIND を減らす
+  services.davfs2.settings.globalSection.dir_refresh = 300;
+  # setuid の mount.davfs/umount.davfs を使えるようにする
+  users.users.syoch.extraGroups = [ "davfs2" ];
+  sops.secrets."davfs2-secrets" = {
+    owner = "root";
+    path = "/etc/davfs2/secrets";
+  };
 
   services.avahi = {
     enable = true;

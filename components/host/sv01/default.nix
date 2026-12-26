@@ -13,6 +13,7 @@
     ./services/nextcloud.nix
     ./services/pgsql.nix
     ./services/portal.nix
+    ./procon.nix
   ];
 
   # Config
@@ -23,7 +24,11 @@
   os-mod.user-syoch.enable = true;
 
   os-mod.tailscale.enable = true;
-  services.tailscale.extraSetFlags = [ "--advertise-routes=10.42.0.0/16" ];
+  services.tailscale.extraSetFlags = [
+    "--advertise-routes=10.42.0.0/16,172.18.0.0/16"
+    "--advertise-exit-node"
+  ];
+  services.tailscale.useRoutingFeatures = "both";
   os-mod.sshd.enable = true;
 
   programs.tmux.enable = true;
@@ -47,11 +52,11 @@
     downstream.prefixLength = 16;
     downstream.dhcpRangeStart = "10.42.100.0";
     downstream.dhcpRangeEnd = "10.42.200.0";
-    extraForwardableInterfaces = [ "wg-vpn" "br-procon" ];
+    extraForwardableInterfaces = [
+      "wg-vpn"
+      "nb-wt0"
+    ];
   };
-  networking.firewall.extraForwardRules = ''
-    iifname br-procon oifname enp0s31f6 accept
-  '';
 
   services.dnsmasq = {
     enable = true;
@@ -62,15 +67,18 @@
       "127.0.0.1#54"
     ];
   };
+  servers.hosts."opencode-sv01" = {
+    ssl = "dns-01";
+    upstream = "http://127.0.0.1:12002";
+  };
   networking.hosts = {
     "10.42.0.1" = [
       "${config.networking.hostName}.${config.servers.domain}"
       config.servers.hosts."nextcloud".fqdn
-      # config.servers.hosts."collabora".fqdn 
+      # config.servers.hosts."collabora".fqdn
       config.servers.hosts."portal".fqdn
       "db.${config.servers.domain}"
     ];
-    "172.18.0.2" = ["procon.syoch.org"];
     "100.96.128.3" = [
       "laptop.syoch.org"
       "opencode.syoch.org"
@@ -101,6 +109,9 @@
       path = "/srv/NAS";
     };
   };
+
+  # 既定 8 では 512KiB 書き込みのキューが積み上がるため増やす
+  services.nfs.server.nproc = 32;
 
   os-mod.nfs-server = {
     enable = true;
@@ -147,19 +158,25 @@
     git
     git-lfs
     jq
-    qemu_kvm OVMF e2fsprogs
+    ghostscript
   ];
 
   fonts.packages = with pkgs; [
     noto-fonts-cjk-sans
   ];
 
-  networking.firewall.trustedInterfaces = ["br-procon"];
   security.sudo = {
     enable = true;
-    extraRules = [{
-      commands = [{command = "ALL"; options=["NOPASSWD"]; }];
-      users = ["wheel"];
-    }];
+    extraRules = [
+      {
+        commands = [
+          {
+            command = "ALL";
+            options = [ "NOPASSWD" ];
+          }
+        ];
+        users = [ "wheel" ];
+      }
+    ];
   };
 }

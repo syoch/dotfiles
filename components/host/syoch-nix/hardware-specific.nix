@@ -23,6 +23,6 @@
   os-mod.nfs-client.enable = true;
   os-mod.nfs-client.mounts."/mnt/NAS" = {
     what = "100.96.100.1:/srv/NAS";
-    options = [ "noatime" ];
+    options = [ "noatime" "timeo=100" "retrans=2" ];
   };
 }
