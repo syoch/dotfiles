@@ -1,4 +1,5 @@
 {
+  lib,
   pkgs,
   ...
 }:
@@ -63,5 +64,8 @@
   hm-module.opencode.memory-tool.enable = true;
   hm-module.opencode.global-agents.enable = true;
   hm-module.opencode.verify.enable = true;
+  # opencode / openchamber servers now run in laptop.agent.syoch.org.
+  systemd.user.services.opencode = lib.mkForce { };
+  systemd.user.services.openchamber = lib.mkForce { };
   programs.zsh.shellAliases."opencode" = "OPENCODE_ENABLE_EXA=1 opencode";
 }

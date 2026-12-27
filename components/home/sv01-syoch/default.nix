@@ -1,4 +1,5 @@
 {
+  lib,
   pkgs,
   ...
 }:
@@ -18,6 +19,9 @@
   hm-module.opencode.memory-tool.enable = true;
   hm-module.opencode.global-agents.enable = true;
   hm-module.opencode.verify.enable = true;
+  # opencode / openchamber servers now run in sv01.agent.syoch.org.
+  systemd.user.services.opencode = lib.mkForce { };
+  systemd.user.services.openchamber = lib.mkForce { };
 
   hm-module.zsh.enable = true;
 

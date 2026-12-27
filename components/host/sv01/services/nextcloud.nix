@@ -108,6 +108,7 @@
 
   services.nginx.virtualHosts."${config.servers.hosts."nextcloud".fqdn}" = {
     extraConfig = ''
+      client_body_buffer_size 1m;
       # Large file transfer support - timeouts for uploads
       client_body_timeout 3600s;
       send_timeout 3600s;
