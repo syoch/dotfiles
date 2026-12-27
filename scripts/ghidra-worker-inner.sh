@@ -52,7 +52,7 @@ case "$egress" in
 esac
 
 echo "=== internal names ==="
-for pair in mcp:10.51.0.2 ghidra:10.51.0.3 wine:10.51.0.4; do
+for pair in mcp:10.42.225.254 ghidra:10.42.225.3 wine:10.42.225.4; do
   n=${pair%%:*}; want=${pair##*:}
   got=$($SW/getent hosts "$n.syoch.org" | $SW/awk '{print $1}' | $SW/head -1)
   if [ "$got" = "$want" ]; then

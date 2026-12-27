@@ -28,6 +28,15 @@
     "--advertise-routes=10.42.0.0/16,172.18.0.0/16"
     "--advertise-exit-node"
   ];
+  os-mod.vm-network = {
+    enable = true;
+    role = "sv01";
+  };
+  os-mod.agent-vm-host = {
+    enable = true;
+    role = "sv01-agent";
+  };
+  virtualisation.libvirtd.allowedBridges = [ "virbr0" "vm-sv01" ];
   services.tailscale.useRoutingFeatures = "both";
   os-mod.sshd.enable = true;
 
@@ -69,7 +78,7 @@
   };
   servers.hosts."opencode-sv01" = {
     ssl = "dns-01";
-    upstream = "http://127.0.0.1:12002";
+    upstream = "http://10.42.224.5:12002";
   };
   networking.hosts = {
     "10.42.0.1" = [

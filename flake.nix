@@ -115,6 +115,21 @@
           ++ extraModules;
         };
 
+      agentVmImage =
+        role:
+        nixos-generators.nixosGenerate {
+          inherit pkgs;
+          system = "x86_64-linux";
+          format = "qcow";
+          specialArgs = { inherit inputs; };
+          modules = [
+            ./components/vm/agent-vm.nix
+            {
+              os-mod.agent-vm.enable = true;
+              os-mod.agent-vm.role = role;
+            }
+          ];
+        };
     in
     {
       nixosConfigurations.sv01 = nixosSystem "sv01" [
@@ -186,6 +201,9 @@
           WorkingDir = "/tmp";
         };
       };
+
+      packages.x86_64-linux.laptop-agent-qcow2 = agentVmImage "laptop-agent";
+      packages.x86_64-linux.sv01-agent-qcow2 = agentVmImage "sv01-agent";
 
       packages.x86_64-linux.iso = nixos-generators.nixosGenerate {
         system = "x86_64-linux";

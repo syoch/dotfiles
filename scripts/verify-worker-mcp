@@ -2,7 +2,7 @@
 # Verify both worker MCP endpoints directly (read-only).
 #
 # Run after `nixos-rebuild switch` and after the containers have started.
-# No sudo needed: the agent-mcp bridge (10.51.0.0/24) is reachable from the
+# No sudo needed: the vm-laptop bridge (10.42.225.0/24) is reachable from the
 # host. No gateway — each worker serves FastMCP on its own port.
 set -euo pipefail
 

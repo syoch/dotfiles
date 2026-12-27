@@ -5,9 +5,9 @@
 # else; the IP↔name table lives here, once, in the host's `networking.hosts`
 # and dnsmasq answers from it (dnsmasq reads /etc/hosts by default).
 #
-#   host networking.hosts  →  dnsmasq (binds lo + agent-mcp)
+#   host networking.hosts  →  dnsmasq (binds lo + vm-laptop)
 #        ▲                              ▲
-#        │                              │ nameserver 10.51.0.1
+#        │                              │ nameserver 10.42.225.254
 #   single table                    every container
 #
 # Why not `.internal`: these names must keep resolving if a worker moves to
@@ -23,8 +23,8 @@
 let
   cfg = config.os-mod.ghidra-lab;
 
-  bridge = "agent-mcp";
-  hostAddress = "10.51.0.1";
+  bridge = "vm-laptop";
+  hostAddress = "10.42.225.254";
 
   # uid 1000 is this user's uid on the host and inside every container, so
   # files under /var/lib/ghidra-lab are readable and writable from both sides
@@ -82,11 +82,11 @@ let
   # Single table. Add a name here and every container sees it.
   workers = {
     ghidra = {
-      address = "10.51.0.3";
+      address = "10.42.225.3";
       names = [ "ghidra.syoch.org" "ghidra" ];
     };
     wine = {
-      address = "10.51.0.4";
+      address = "10.42.225.4";
       names = [ "wine.syoch.org" "wine" ];
     };
   };
@@ -127,26 +127,18 @@ in
       # A host tmpfiles entry would only create a dir that the mount hides.
     ];
 
-    # ── internal bridge ──────────────────────────────────────────────────
-    systemd.network = {
-      netdevs."20-${bridge}" = {
-        netdevConfig = {
-          Kind = "bridge";
-          Name = bridge;
-        };
-      };
-      networks."40-${bridge}" = {
-        matchConfig.Name = bridge;
-        linkConfig = {
-          ActivationPolicy = "always-up";
-          RequiredForOnline = "no";
-        };
-        address = [ "${hostAddress}/24" ];
-      };
-    };
+    # Bridge vm-laptop is created by modules-nixos/vm-network.nix
 
     # ── single name table; dnsmasq reads /etc/hosts by default ───────────
     networking.hosts = workerHosts;
+
+    # nspawn must attach its veths to the already-created vm-laptop bridge.
+    systemd.services."systemd-nspawn@ghidra-worker".after = [
+      "vm-network-wait-${bridge}.service"
+    ];
+    systemd.services."systemd-nspawn@wine-worker".after = [
+      "vm-network-wait-${bridge}.service"
+    ];
 
     networking.firewall.interfaces.${bridge} = {
       allowedUDPPorts = [ 53 ];

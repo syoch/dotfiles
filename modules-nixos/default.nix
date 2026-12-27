@@ -15,5 +15,7 @@
     ./smb-server.nix
     ./servers.nix
     ./cachix.nix
+    ./vm-network.nix
+    ./agent-vm-host.nix
   ];
 }

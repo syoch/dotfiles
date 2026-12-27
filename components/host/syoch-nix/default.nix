@@ -8,7 +8,6 @@
     ./secrets.nix
     ./de.nix
     ./wifi.nix
-    ./vm-lab.nix
     ./ghidra-lab.nix
     ./cloudflared.nix
     ./nnctrobo.nix
@@ -43,6 +42,18 @@
 
   networking.hostName = "laptop";
   servers.domain = "syoch.org";
+  os-mod.vm-network = {
+    enable = true;
+    role = "laptop";
+  };
+  os-mod.agent-vm-host = {
+    enable = true;
+    role = "laptop-agent";
+  };
+  services.tailscale.extraSetFlags = [
+    "--advertise-routes=10.42.225.0/24"
+  ];
+  virtualisation.libvirtd.allowedBridges = [ "virbr0" "vm-laptop" ];
   networking.networkmanager.enable = true;
   boot.binfmt.emulatedSystems = [ "aarch64-linux" ];
 
@@ -56,6 +67,8 @@
   # feedback operations (via portal-opencode-tool) plus any local operations.
   services.portal-device-agent = {
     enable = true;
+    opencodeUrl = "http://10.42.225.5:12000";
+    webuiBaseUrl = "https://opencode.syoch.org";
     bootstrapTokenFile = config.sops.secrets."portal-opencode-bridge-token".path;
     extraPath = [ pkgs.hyprland ];
     deviceId = "syoch-laptop";
@@ -179,8 +192,6 @@
     access_log /var/log/nginx/access.log main;
 
   '';
-  networking.firewall.trustedInterfaces = [ "agent-mcp" ];
-
   sops.secrets."acme-env" = {
     owner = "root";
     path = "/etc/nixos/acme.env";
@@ -195,7 +206,7 @@
   };
   servers.hosts.opencode = {
     ssl = "dns-01";
-    upstream = "http://127.0.0.1:12002";
+    upstream = "http://10.42.225.5:12002";
   };
 
   environment.systemPackages = [
