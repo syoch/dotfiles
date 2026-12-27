@@ -1,0 +1,12 @@
+{
+  "opencodeDesktop": {
+    "version": "2.6.7",
+    "url": "https://github.com/anomalyco/opencode/releases/download/v2.6.7/opencode-desktop-linux-amd64.deb",
+    "hash": "sha256-8yjzycZlOgNwX14uuWLpgZgYPzMggWq+EzzZyLlLDQ4="
+  },
+  "openchamberDesktop": {
+    "version": "2.12.1",
+    "url": "https://github.com/openchamber/openchamber/releases/download/v2.12.1/OpenChamber-2.12.1-linux-amd64.deb",
+    "hash": "sha256-ju01P3hNiWXz2hEGVsNFrjTvUUqy1fzS2MNH785OJGM="
+  }
+}

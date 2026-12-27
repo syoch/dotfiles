@@ -1,0 +1,98 @@
+# OpenCode Desktop (Rune native desktop app) from the upstream .deb release.
+#
+# Upstream stopped shipping Electron for a Rust desktop client in v2.6.0.
+# The .deb installs a single ELF binary plus its i18n data, icons and .desktop
+# entries; this package only unpacks it, re-points the ELF interpreter at the
+# store glibc and installs the desktop files into $out/share.
+#
+# Version and hash live in nix/desktop-versions.json, separate from
+# nix/versions.json (which the nightly bump workflow rewrites for the CLI and
+# the OpenChamber web server). Desktop releases move on their own cadence.
+{
+  lib,
+  stdenv,
+  fetchurl,
+  dpkg,
+  patchelf,
+  makeWrapper,
+  writableTmpDirAsHomeHook,
+  versionsFile ? ../../nix/desktop-versions.json,
+}:
+
+let
+  versions = builtins.fromJSON (builtins.readFile versionsFile);
+  desktop = versions.opencodeDesktop;
+in
+stdenv.mkDerivation (finalAttrs: {
+  pname = "opencode-desktop";
+  inherit (desktop) version;
+
+  src = fetchurl {
+    inherit (desktop) url hash;
+  };
+
+  nativeBuildInputs = [
+    dpkg
+    patchelf
+    makeWrapper
+  ];
+
+  unpackPhase = ''
+    runHook preUnpack
+    dpkg-deb -x "$src" .
+    runHook postUnpack
+  '';
+  dontConfigure = true;
+  dontBuild = true;
+  # Stripping rewrites the Rune binary's own bytes; leave it untouched apart
+  # from patchelf's ELF header edits.
+  dontStrip = true;
+
+  installPhase = ''
+    runHook preInstall
+
+    install -Dm755 usr/bin/opencode "$out/bin/.opencode-desktop-unwrapped"
+    patchelf "$out/bin/.opencode-desktop-unwrapped" \
+      --set-interpreter "${stdenv.cc.libc}/lib/ld-linux-x86-64.so.2" \
+      --set-rpath "${stdenv.cc.libc}/lib"
+
+    makeWrapper "$out/bin/.opencode-desktop-unwrapped" "$out/bin/opencode-desktop" \
+      --set OPENCODE_DISABLE_AUTOUPDATE 1
+
+    mkdir -p "$out/share"
+    cp -r usr/share/opencode "$out/share/opencode"
+    cp -r usr/share/icons "$out/share/icons"
+    for f in usr/share/applications/*.desktop; do
+      substituteInPlace "$f" --replace-fail /usr/bin/opencode "$out/bin/opencode-desktop"
+      install -Dm644 "$f" "$out/share/applications/$(basename "$f")"
+    done
+
+    runHook postInstall
+  '';
+
+  doInstallCheck = true;
+  # --version writes to $HOME/.local/share/opencode/log.
+  nativeInstallCheckInputs = [ writableTmpDirAsHomeHook ];
+  installCheckPhase = ''
+    runHook preInstallCheck
+    export TMPDIR="$(mktemp -d)"
+    export HOME="$TMPDIR/home"
+    mkdir -p "$HOME"
+    got="$("$out/bin/opencode-desktop" --version)"
+    want="opencode-rune ${finalAttrs.version}"
+    if [[ "$got" != "$want"* ]]; then
+      echo "opencode-desktop --version returned '$got', expected '$want'" >&2
+      exit 1
+    fi
+    runHook postInstallCheck
+  '';
+
+  meta = {
+    description = "OpenCode Desktop (Rune native GUI)";
+    homepage = "https://opencode.ai/";
+    license = lib.licenses.mit;
+    mainProgram = "opencode-desktop";
+    platforms = [ "x86_64-linux" ];
+    sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];
+  };
+})

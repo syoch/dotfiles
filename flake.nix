@@ -88,6 +88,11 @@
               bun = final.unstable.bun;
               inherit (final) opencode2;
             };
+            # Desktop (GUI) releases from upstream .deb packages. Their versions
+            # are independent of the CLI / web server pin, so they live in
+            # nix/desktop-versions.json rather than nix/versions.json.
+            opencodeDesktop = final.callPackage ./packages/opencode-desktop { };
+            openchamberDesktop = final.callPackage ./packages/openchamber-desktop { };
             verify = final.callPackage ./packages/verify { };
             pipeasio = final.callPackage ./packages/pipeasio { };
           })
@@ -170,6 +175,8 @@
       };
       packages.x86_64-linux.opencode2 = pkgs.opencode2;
       packages.x86_64-linux.openchamber = pkgs.openchamber;
+      packages.x86_64-linux.opencode-desktop = pkgs.opencodeDesktop;
+      packages.x86_64-linux.openchamber-desktop = pkgs.openchamberDesktop;
       packages.x86_64-linux.verify = pkgs.verify;
       packages.x86_64-linux.pipeasio = pkgs.pipeasio;
 
