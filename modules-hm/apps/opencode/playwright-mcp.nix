@@ -56,7 +56,7 @@ in
         After = [ "chromium-cdp.service" ];
       };
       Service = {
-        ExecStart = "${pkgs.nodejs}/bin/node ${config.home.homeDirectory}/.local/share/opencode-mcp/node_modules/@playwright/mcp/cli.js --port 8931 --cdp-endpoint http://localhost:9222";
+        ExecStart = "${pkgs.nodejs}/bin/node ${config.home.homeDirectory}/.local/share/opencode-mcp/node_modules/@playwright/mcp/cli.js --port 8931 --host 0.0.0.0 --cdp-endpoint http://localhost:9222";
         Restart = "on-failure";
         RestartSec = 5;
       };
