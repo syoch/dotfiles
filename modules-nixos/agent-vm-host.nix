@@ -10,6 +10,10 @@ let
       memory = 4096;
       vcpu = 2;
       disk = "/var/lib/libvirt/images/laptop-agent.qcow2";
+      # Stable UUID matching the existing libvirt domain: without it, every
+      # 'virsh define' generated a fresh UUID and failed with "domain already
+      # exists", silently swallowed by the activation unit's '|| true'.
+      uuid = "43665cec-4455-4338-8ae0-5724ebf4095b";
     };
     "sv01-agent" = {
       address = "10.42.224.5";
@@ -17,6 +21,7 @@ let
       memory = 4096;
       vcpu = 2;
       disk = "/var/lib/libvirt/images/sv01-agent.qcow2";
+      uuid = "a8f2a439-d6b6-4334-aad5-26f2ba7f876d";
     };
   };
   vm = vms.${cfg.role};
@@ -50,6 +55,7 @@ let
   domainXml = ''
     <domain type='kvm'>
       <name>${cfg.role}</name>
+      <uuid>${vm.uuid}</uuid>
       <memory unit='KiB'>${toString (vm.memory * 1024)}</memory>
       <currentMemory unit='KiB'>${toString (vm.memory * 1024)}</currentMemory>
       <vcpu placement='static'>${toString vm.vcpu}</vcpu>
@@ -108,7 +114,9 @@ in
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
-        ExecStart = "${pkgs.bash}/bin/bash -c '${pkgs.libvirt}/bin/virsh define /etc/libvirt/qemu/${cfg.role}.xml && ${pkgs.libvirt}/bin/virsh start ${cfg.role} || true'";
+        # Fail visibly if 'virsh define' fails; tolerate 'virsh start' when
+        # the domain is already running.
+        ExecStart = "${pkgs.bash}/bin/bash -c '${pkgs.libvirt}/bin/virsh define /etc/libvirt/qemu/${cfg.role}.xml && (${pkgs.libvirt}/bin/virsh start ${cfg.role} || true)'";
       };
     };
 
