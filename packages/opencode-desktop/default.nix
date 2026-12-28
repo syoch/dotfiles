@@ -15,22 +15,94 @@
   dpkg,
   patchelf,
   makeWrapper,
+  alsa-lib,
+  at-spi2-atk,
+  atk,
+  cairo,
+  cups,
+  dbus,
+  expat,
   fontconfig,
-  ripgrep,
+  freetype,
+  glib,
+  gtk3,
+  harfbuzz,
+  libX11,
+  libXcomposite,
+  libXdamage,
+  libXext,
+  libXfixes,
+  libXrandr,
+  libXrender,
+  libXtst,
+  libdrm,
+  libgbm,
   libglvnd,
+  libnotify,
+  libpng,
+  libsecret,
   libxcb,
   libxkbcommon,
+  libxshmfence,
   mesa,
   noto-fonts-cjk-sans,
+  nspr,
+  nss,
+  pango,
+  ripgrep,
+  systemd,
   vulkan-loader,
   wayland,
   writableTmpDirAsHomeHook,
+  zlib,
   versionsFile ? ../../nix/desktop-versions.json,
 }:
 
 let
   versions = builtins.fromJSON (builtins.readFile versionsFile);
   desktop = versions.opencodeDesktop;
+
+  # The bundled CEF 156 browser engine (libcef.so + helper) dlopens Chromium's
+  # usual GTK/NSS/X11/GBM/ALSA libraries; without them the helper exits 127.
+  runtimeLibs = [
+    alsa-lib
+    at-spi2-atk
+    atk
+    cairo
+    cups
+    dbus
+    expat
+    fontconfig.lib
+    freetype
+    glib
+    gtk3
+    harfbuzz
+    libX11
+    libXcomposite
+    libXdamage
+    libXext
+    libXfixes
+    libXrandr
+    libXrender
+    libXtst
+    libdrm
+    libgbm
+    libglvnd
+    libnotify
+    libpng
+    libsecret
+    libxcb
+    libxkbcommon
+    libxshmfence
+    mesa
+    nspr
+    nss
+    pango
+    systemd
+    vulkan-loader
+    wayland
+    zlib
+  ];
 in
 stdenv.mkDerivation (finalAttrs: {
   pname = "opencode-desktop";
@@ -85,15 +157,7 @@ stdenv.mkDerivation (finalAttrs: {
     # system font data dir explicitly, along with the NixOS fontconfig file.
     makeWrapper "$out/bin/opencode" "$out/bin/opencode-desktop" \
       --prefix PATH : "${lib.makeBinPath [ ripgrep ]}" \
-      --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath [
-        fontconfig.lib
-        libglvnd
-        libxcb
-        libxkbcommon
-        mesa
-        vulkan-loader
-        wayland
-      ]}" \
+      --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath runtimeLibs}" \
       --prefix XDG_DATA_DIRS : "${noto-fonts-cjk-sans}/share:/run/current-system/sw/share:${mesa}/share:/run/opengl-driver/share" \
       --set FONTCONFIG_FILE "/etc/fonts/fonts.conf" \
       --set OPENCODE_DISABLE_AUTOUPDATE 1
