@@ -49,6 +49,7 @@
   mesa,
   nss,
   nspr,
+  noto-fonts-cjk-sans,
   pango,
   systemd,
   zlib,
@@ -157,10 +158,13 @@ stdenv.mkDerivation (finalAttrs: {
     gappsWrapperArgsHook
     # ANGLE dlopens libEGL.so.1 (libglvnd) at runtime; mesa alone only ships
     # libEGL_mesa.so.0. /run/opengl-driver/share exposes the host's ICDs.
+    # Fonts live under $XDG_DATA_DIRS/fonts on NixOS; nix develop may override
+    # XDG_DATA_DIRS, so pin a CJK font dir and NixOS's fontconfig file.
     makeWrapper "$out/libexec/OpenChamber/openchamber" "$out/bin/openchamber-desktop" \
       "''${gappsWrapperArgs[@]}" \
       --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath runtimeLibs}" \
-      --prefix XDG_DATA_DIRS : "/run/opengl-driver/share"
+      --prefix XDG_DATA_DIRS : "${noto-fonts-cjk-sans}/share:/run/current-system/sw/share:/run/opengl-driver/share" \
+      --set FONTCONFIG_FILE "/etc/fonts/fonts.conf"
 
     runHook postInstall
   '';

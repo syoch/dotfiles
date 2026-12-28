@@ -19,6 +19,7 @@
   libxcb,
   libxkbcommon,
   mesa,
+  noto-fonts-cjk-sans,
   vulkan-loader,
   wayland,
   writableTmpDirAsHomeHook,
@@ -65,6 +66,9 @@ stdenv.mkDerivation (finalAttrs: {
     # Rune dlopens Wayland/X11 and Vulkan/EGL at startup rather than linking
     # them directly; without these on LD_LIBRARY_PATH the window system and
     # GPU adapter are both invisible and the app aborts before opening a window.
+    # NixOS installs fonts under $XDG_DATA_DIRS/fonts; nix develop can
+    # override XDG_DATA_DIRS and hide them, so pin a CJK font dir and the
+    # system font data dir explicitly, along with the NixOS fontconfig file.
     makeWrapper "$out/bin/.opencode-desktop-unwrapped" "$out/bin/opencode-desktop" \
       --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath [
         libglvnd
@@ -74,7 +78,8 @@ stdenv.mkDerivation (finalAttrs: {
         vulkan-loader
         wayland
       ]}" \
-      --prefix XDG_DATA_DIRS : "${mesa}/share:/run/opengl-driver/share" \
+      --prefix XDG_DATA_DIRS : "${noto-fonts-cjk-sans}/share:/run/current-system/sw/share:${mesa}/share:/run/opengl-driver/share" \
+      --set FONTCONFIG_FILE "/etc/fonts/fonts.conf" \
       --set OPENCODE_DISABLE_AUTOUPDATE 1
 
     mkdir -p "$out/share"
