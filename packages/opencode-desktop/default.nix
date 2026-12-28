@@ -15,6 +15,7 @@
   dpkg,
   patchelf,
   makeWrapper,
+  fontconfig,
   ripgrep,
   libglvnd,
   libxcb,
@@ -85,6 +86,7 @@ stdenv.mkDerivation (finalAttrs: {
     makeWrapper "$out/bin/opencode" "$out/bin/opencode-desktop" \
       --prefix PATH : "${lib.makeBinPath [ ripgrep ]}" \
       --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath [
+        fontconfig.lib
         libglvnd
         libxcb
         libxkbcommon
