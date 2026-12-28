@@ -56,11 +56,11 @@ in
 
     virtualisation.diskSize = vm.diskSize;
 
-    # Compressed in-memory swap: the VM previously ran with 2 GiB RAM and no
-    # swap, causing repeated global OOM kills of the opencode/openchamber
-    # runtimes and degraded systemd-oomd PSI handling.
+    # Compressed in-memory swap: the VMs previously ran with no swap, causing
+    # repeated global OOM kills of the opencode/openchamber runtimes and
+    # degraded systemd-oomd PSI handling.
     zramSwap = {
-      enable = cfg.role == "laptop-agent";
+      enable = true;
       memoryPercent = 50;
       algorithm = "zstd";
     };

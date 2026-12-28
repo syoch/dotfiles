@@ -14,8 +14,8 @@ let
     "sv01-agent" = {
       address = "10.42.224.5";
       bridge = "vm-sv01";
-      memory = 1536;
-      vcpu = 1;
+      memory = 4096;
+      vcpu = 2;
       disk = "/var/lib/libvirt/images/sv01-agent.qcow2";
     };
   };
