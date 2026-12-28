@@ -144,7 +144,25 @@
         nixpkgs.lib.nixosSystem {
           system = "x86_64-linux";
           specialArgs = { inherit inputs pkgs; };
-          modules = agentVmModules role;
+          modules = agentVmModules role ++ [
+            # Mirror nixos-generators' qcow format base so an in-place
+            # nixos-rebuild stays equivalent to the generated qcow2 image.
+            (
+              { lib, modulesPath, ... }:
+              {
+                imports = [ "${modulesPath}/profiles/qemu-guest.nix" ];
+                fileSystems."/" = {
+                  device = "/dev/disk/by-label/nixos";
+                  autoResize = true;
+                  fsType = "ext4";
+                };
+                boot.growPartition = true;
+                boot.kernelParams = [ "console=ttyS0" ];
+                boot.loader.grub.device = lib.mkDefault "/dev/vda";
+                boot.loader.timeout = 0;
+              }
+            )
+          ];
         };
     in
     {
