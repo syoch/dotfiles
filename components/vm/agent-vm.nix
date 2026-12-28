@@ -56,6 +56,15 @@ in
 
     virtualisation.diskSize = vm.diskSize;
 
+    # Compressed in-memory swap: the VM previously ran with 2 GiB RAM and no
+    # swap, causing repeated global OOM kills of the opencode/openchamber
+    # runtimes and degraded systemd-oomd PSI handling.
+    zramSwap = {
+      enable = cfg.role == "laptop-agent";
+      memoryPercent = 50;
+      algorithm = "zstd";
+    };
+
     users.users.syoch = {
       isNormalUser = true;
       uid = 1000;
@@ -104,6 +113,8 @@ in
         WorkingDirectory = "/home/syoch";
         Restart = "on-failure";
         RestartSec = 5;
+        MemoryHigh = "1G";
+        MemoryMax = "1400M";
       };
       environment = {
         HOME = "/home/syoch";
@@ -127,6 +138,8 @@ in
         WorkingDirectory = "/home/syoch";
         Restart = "on-failure";
         RestartSec = 5;
+        MemoryHigh = "2G";
+        MemoryMax = "2600M";
       };
       environment = {
         HOME = "/home/syoch";

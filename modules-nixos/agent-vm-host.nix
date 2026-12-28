@@ -7,7 +7,7 @@ let
     "laptop-agent" = {
       address = "10.42.225.5";
       bridge = "vm-laptop";
-      memory = 2048;
+      memory = 4096;
       vcpu = 2;
       disk = "/var/lib/libvirt/images/laptop-agent.qcow2";
     };
