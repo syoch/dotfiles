@@ -120,6 +120,13 @@
           ++ extraModules;
         };
 
+      agentVmModules = role: [
+        ./components/vm/agent-vm.nix
+        {
+          os-mod.agent-vm.enable = true;
+          os-mod.agent-vm.role = role;
+        }
+      ];
       agentVmImage =
         role:
         nixos-generators.nixosGenerate {
@@ -127,16 +134,22 @@
           system = "x86_64-linux";
           format = "qcow";
           specialArgs = { inherit inputs; };
-          modules = [
-            ./components/vm/agent-vm.nix
-            {
-              os-mod.agent-vm.enable = true;
-              os-mod.agent-vm.role = role;
-            }
-          ];
+          modules = agentVmModules role;
+        };
+      # Same module set as the qcow2 images, exposed so each agent VM can apply
+      # config changes in-place with nixos-rebuild instead of regenerating and
+      # migrating the whole qcow2 image.
+      agentVmSystem =
+        role:
+        nixpkgs.lib.nixosSystem {
+          system = "x86_64-linux";
+          specialArgs = { inherit inputs pkgs; };
+          modules = agentVmModules role;
         };
     in
     {
+      nixosConfigurations.laptop-agent = agentVmSystem "laptop-agent";
+      nixosConfigurations.sv01-agent = agentVmSystem "sv01-agent";
       nixosConfigurations.sv01 = nixosSystem "sv01" [
         home-manager.nixosModules.default
         {

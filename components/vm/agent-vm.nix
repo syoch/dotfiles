@@ -77,7 +77,6 @@ in
     };
     security.sudo.wheelNeedsPassword = false;
     services.openssh.enable = true;
-    programs.ssh.enable = true;
 
     systemd.tmpfiles.rules = [
       "d /home/syoch/.ssh 0700 syoch users -"
