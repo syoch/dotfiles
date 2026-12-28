@@ -45,6 +45,7 @@
   libxcb,
   libxkbcommon,
   libxshmfence,
+  libglvnd,
   mesa,
   nss,
   nspr,
@@ -81,6 +82,7 @@ let
     libXtst
     libdrm
     libgbm
+    libglvnd
     libnotify
     libpng
     libsecret
@@ -153,9 +155,12 @@ stdenv.mkDerivation (finalAttrs: {
       "$out/share/icons/hicolor/512x512/apps/openchamber.png"
 
     gappsWrapperArgsHook
+    # ANGLE dlopens libEGL.so.1 (libglvnd) at runtime; mesa alone only ships
+    # libEGL_mesa.so.0. /run/opengl-driver/share exposes the host's ICDs.
     makeWrapper "$out/libexec/OpenChamber/openchamber" "$out/bin/openchamber-desktop" \
       "''${gappsWrapperArgs[@]}" \
-      --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath runtimeLibs}"
+      --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath runtimeLibs}" \
+      --prefix XDG_DATA_DIRS : "/run/opengl-driver/share"
 
     runHook postInstall
   '';

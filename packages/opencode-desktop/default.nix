@@ -15,6 +15,12 @@
   dpkg,
   patchelf,
   makeWrapper,
+  libglvnd,
+  libxcb,
+  libxkbcommon,
+  mesa,
+  vulkan-loader,
+  wayland,
   writableTmpDirAsHomeHook,
   versionsFile ? ../../nix/desktop-versions.json,
 }:
@@ -56,7 +62,19 @@ stdenv.mkDerivation (finalAttrs: {
       --set-interpreter "${stdenv.cc.libc}/lib/ld-linux-x86-64.so.2" \
       --set-rpath "${stdenv.cc.libc}/lib"
 
+    # Rune dlopens Wayland/X11 and Vulkan/EGL at startup rather than linking
+    # them directly; without these on LD_LIBRARY_PATH the window system and
+    # GPU adapter are both invisible and the app aborts before opening a window.
     makeWrapper "$out/bin/.opencode-desktop-unwrapped" "$out/bin/opencode-desktop" \
+      --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath [
+        libglvnd
+        libxcb
+        libxkbcommon
+        mesa
+        vulkan-loader
+        wayland
+      ]}" \
+      --prefix XDG_DATA_DIRS : "${mesa}/share:/run/opengl-driver/share" \
       --set OPENCODE_DISABLE_AUTOUPDATE 1
 
     mkdir -p "$out/share"
