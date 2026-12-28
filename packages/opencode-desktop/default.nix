@@ -15,6 +15,7 @@
   dpkg,
   patchelf,
   makeWrapper,
+  ripgrep,
   libglvnd,
   libxcb,
   libxkbcommon,
@@ -58,8 +59,20 @@ stdenv.mkDerivation (finalAttrs: {
   installPhase = ''
     runHook preInstall
 
-    install -Dm755 usr/bin/opencode "$out/bin/.opencode-desktop-unwrapped"
-    patchelf "$out/bin/.opencode-desktop-unwrapped" \
+    # The executable name must stay "opencode": Rune resolves its i18n catalog
+    # at <exe_dir>/../share/<exe_name>/i18n and its bundled CLI at
+    # <exe_dir>/../share/opencode/opencode-cli relative to current_exe().
+    install -Dm755 usr/bin/opencode "$out/bin/opencode"
+    patchelf "$out/bin/opencode" \
+      --set-interpreter "${stdenv.cc.libc}/lib/ld-linux-x86-64.so.2" \
+      --set-rpath "${stdenv.cc.libc}/lib"
+
+    mkdir -p "$out/share"
+    cp -r usr/share/opencode "$out/share/opencode"
+    cp -r usr/share/icons "$out/share/icons"
+    # The bundled opencode-cli is spawned directly by Rune's background
+    # service; its upstream /lib64/ld-linux-x86-64.so.2 does not exist on NixOS.
+    patchelf "$out/share/opencode/opencode-cli" \
       --set-interpreter "${stdenv.cc.libc}/lib/ld-linux-x86-64.so.2" \
       --set-rpath "${stdenv.cc.libc}/lib"
 
@@ -69,7 +82,8 @@ stdenv.mkDerivation (finalAttrs: {
     # NixOS installs fonts under $XDG_DATA_DIRS/fonts; nix develop can
     # override XDG_DATA_DIRS and hide them, so pin a CJK font dir and the
     # system font data dir explicitly, along with the NixOS fontconfig file.
-    makeWrapper "$out/bin/.opencode-desktop-unwrapped" "$out/bin/opencode-desktop" \
+    makeWrapper "$out/bin/opencode" "$out/bin/opencode-desktop" \
+      --prefix PATH : "${lib.makeBinPath [ ripgrep ]}" \
       --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath [
         libglvnd
         libxcb
@@ -81,10 +95,6 @@ stdenv.mkDerivation (finalAttrs: {
       --prefix XDG_DATA_DIRS : "${noto-fonts-cjk-sans}/share:/run/current-system/sw/share:${mesa}/share:/run/opengl-driver/share" \
       --set FONTCONFIG_FILE "/etc/fonts/fonts.conf" \
       --set OPENCODE_DISABLE_AUTOUPDATE 1
-
-    mkdir -p "$out/share"
-    cp -r usr/share/opencode "$out/share/opencode"
-    cp -r usr/share/icons "$out/share/icons"
     for f in usr/share/applications/*.desktop; do
       substituteInPlace "$f" --replace-fail /usr/bin/opencode "$out/bin/opencode-desktop"
       install -Dm644 "$f" "$out/share/applications/$(basename "$f")"
@@ -107,6 +117,12 @@ stdenv.mkDerivation (finalAttrs: {
       echo "opencode-desktop --version returned '$got', expected '$want'" >&2
       exit 1
     fi
+    cli="$("$out/share/opencode/opencode-cli" --version)"
+    if [ "$cli" != "opencode v${finalAttrs.version}" ]; then
+      echo "bundled opencode-cli --version returned '$cli', expected 'opencode v${finalAttrs.version}'" >&2
+      exit 1
+    fi
+    [ -f "$out/share/opencode/i18n/ja.txt" ]
     runHook postInstallCheck
   '';
 
