@@ -237,6 +237,10 @@
     pkgs.dnsutils
     pkgs.lsof
     pkgs.ripgrep
+    # GUI desktop apps: ship .desktop entries + icons into /run/current-system/sw/share
+    # so they appear in the Hyprland/AGS application launcher.
+    pkgs.opencodeDesktop
+    pkgs.openchamberDesktop
   ];
 
   services.davfs2.enable = true;
