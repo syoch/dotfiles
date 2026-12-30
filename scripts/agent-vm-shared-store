@@ -108,8 +108,8 @@ search --set=drive1 --fs-uuid $fsUuid
 set default=0
 set timeout=0
 menuentry "NixOS (shared store)" --class nixos --unrestricted {
-  linux ($drive1)//kernels/$kernName init=$toplevel/init console=ttyS0 root=fstab loglevel=4 net.ifnames=0 lsm=landlock,yama,bpf
-  initrd ($drive1)//kernels/$initrdName
+  linux (\$drive1)//kernels/$kernName init=$toplevel/init console=ttyS0 root=fstab loglevel=4 net.ifnames=0 lsm=landlock,yama,bpf
+  initrd (\$drive1)//kernels/$initrdName
 }
 GRUB
 
