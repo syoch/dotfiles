@@ -120,7 +120,7 @@ install -m 644 "${keyFile}.pub" "$mnt/root/.ssh/nix-ssh.pub"
 hostKey=/etc/ssh/ssh_host_ed25519_key.pub
 [ -f "$hostKey" ] || die "missing host ed25519 public key: $hostKey"
 {
-  printf '[%s]:22 ' "$gateway"
+  printf '%s ' "$gateway"
   cat "$hostKey"
 } > "$mnt/root/.ssh/known_hosts_nix_store"
 
