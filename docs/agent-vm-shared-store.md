@@ -99,7 +99,27 @@ ssh syoch@<address> 'sqlite3 /home/syoch/.local/share/opencode/opencode.db "sele
 ssh syoch@<address> 'nix --extra-experimental-features "nix-command flakes" store info /run/current-system | head'
 sudo systemctl start agent-vm-gcroots-<role>.service
 ls -l /nix/var/nix/gcroots/agent-vm-<role>-system
-ssh syoch@<address> '/run/wrappers/bin/sudo -n nixos-rebuild switch --flake /home/syoch/dotfiles#<role>' # on guest, if checkout present
+```
+
+### Rebuilding the guest over ssh-ng
+
+`nix` on the guest uses `store = ssh-ng://nix-ssh@<gateway>?ssh-key=/root/.ssh/nix-ssh`
+and `nix store info` reports `Version: 2.34.9, Trusted: 1`. Derivation
+builds run on the host's daemon over ssh-ng.
+
+`nixos-rebuild switch` on the guest **builds remotely but fails at
+`nix-env -p /nix/var/nix/profiles/system --set`** (`--set is not supported
+for this Nix store`), a remote-store limitation related to Nix #11812. On
+the guest, activate a remotely built toplevel by updating the profile
+symlink and invoking `switch-to-configuration` directly instead:
+
+```bash
+NEW=$(nix --extra-experimental-features 'nix-command flakes' build --print-out-paths \
+  /path/to/dotfiles#nixosConfigurations.<role>.config.system.build.toplevel --no-link)
+sudo ln -sfn "$NEW" /nix/var/nix/profiles/system-4-link   # next free generation
+sudo ln -sfn system-4-link /nix/var/nix/profiles/system
+sudo "$NEW/bin/switch-to-configuration" switch
+sudo systemctl start agent-vm-gcroots-<role>.service       # on the host
 ```
 Expected: `/nix/store` is `virtiofs` mounted `ro`; `openchamber` active;
 no `:12000` listener; `:12002` UI auth works; `session_v2` count and DB
@@ -115,6 +135,11 @@ The old qcow2 carries its own `/nix/store` and `grub.cfg`, so the virtiofs
 domain attachment is simply unused.
 
 ## laptop.agent notes
+
+Operational caveat: evaluation reads thousands of small files from `/nix/store`
+through virtiofs, so `nixos-rebuild` and `du -sh /nix/store` are much slower
+than on a local store (and compete with host RAM). Avoid full-store `du` in a
+live guest; use `nix store info` / `nix-store -q --requisites` for checks.
 
 Run all of the above **on `laptop.syoch.org`** (the laptop host, Tailscale
 `100.96.128.3`), not from inside an agent VM. `laptop.agent.syoch.org` is not
