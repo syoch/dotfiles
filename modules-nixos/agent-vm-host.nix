@@ -14,6 +14,10 @@ let
       # 'virsh define' generated a fresh UUID and failed with "domain already
       # exists", silently swallowed by the activation unit's '|| true'.
       uuid = "43665cec-4455-4338-8ae0-5724ebf4095b";
+      # Public key of the dedicated guest /root/.ssh/nix-ssh key authorised to
+      # write to this host's Nix store via nix.sshServe (ssh-ng://). Empty
+      # until the laptop.agent shared-store migration generates its key pair.
+      nixSshPubKeys = [ ];
     };
     "sv01-agent" = {
       address = "10.42.224.5";
@@ -22,9 +26,31 @@ let
       vcpu = 2;
       disk = "/var/lib/libvirt/images/sv01-agent.qcow2";
       uuid = "a8f2a439-d6b6-4334-aad5-26f2ba7f876d";
+      nixSshPubKeys = [
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEGwd40q/dxryPveMnOmaglB/Mw/7t9tbBXivSs0nur9 nix-ssh-sv01-agent"
+      ];
     };
   };
   vm = vms.${cfg.role};
+  # Must match fileSystems."/nix/store".device in components/vm/agent-vm.nix.
+  storeTag = "ro-store";
+
+  # The host owns the single Nix store and DB. The guest reads the store
+  # read-only through virtiofs and performs Nix operations over ssh-ng.
+  # Since a remote store cannot create GC roots on the host (Nix #11812),
+  # this unit periodically registers the guest's current system generation
+  # as a host GC root so nix-collect-garbage cannot delete its closure.
+  gcrootSyncScript = pkgs.writeShellScript "agent-vm-gcroots-${cfg.role}" ''
+    set -euo pipefail
+    target=$(${pkgs.openssh}/bin/ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+      syoch@${vm.address} 'readlink -f /nix/var/nix/profiles/system')
+    if [ -z "$target" ] || [ "''${target#/nix/store/}" = "$target" ]; then
+      echo "agent-vm-gcroots-${cfg.role}: unexpected guest system path: $target" >&2
+      exit 1
+    fi
+    ${pkgs.sudo}/bin/sudo -n ${pkgs.nix}/bin/nix-store --add-root \
+      /nix/var/nix/gcroots/agent-vm-${cfg.role}-system --realise "$target"
+  '';
 
   # Install the host's GitHub SSH key (SOPS-encrypted) into the agent VM,
   # together with the public github.com ssh config and host key.
@@ -59,6 +85,10 @@ let
       <memory unit='KiB'>${toString (vm.memory * 1024)}</memory>
       <currentMemory unit='KiB'>${toString (vm.memory * 1024)}</currentMemory>
       <vcpu placement='static'>${toString vm.vcpu}</vcpu>
+      <memoryBacking>
+        <source type='memfd'/>
+        <access mode='shared'/>
+      </memoryBacking>
       <os>
         <type arch='x86_64'>hvm</type>
         <boot dev='hd'/>
@@ -79,6 +109,12 @@ let
           <source file='${vm.disk}'/>
           <target dev='vda' bus='virtio'/>
         </disk>
+        <filesystem type='mount' accessmode='passthrough'>
+          <driver type='virtiofs'/>
+          <source dir='/nix/store'/>
+          <target dir='${storeTag}'/>
+          <readonly/>
+        </filesystem>
         <interface type='bridge'>
           <source bridge='${vm.bridge}'/>
           <model type='virtio'/>
@@ -103,6 +139,19 @@ in
 
   config = lib.mkIf cfg.enable {
     virtualisation.libvirtd.enable = true;
+    virtualisation.libvirtd.qemu.vhostUserPackages = [ pkgs.virtiofsd ];
+
+    # Guest -> host Nix remote store (ssh-ng) and GC root sync SSH.
+    nix.sshServe = {
+      enable = true;
+      protocol = "ssh-ng";
+      write = true;
+      trusted = true;
+      keys = vm.nixSshPubKeys;
+    };
+    networking.firewall.extraInputRules = ''
+      iifname ${vm.bridge} ip saddr ${vm.address} tcp dport 22 accept
+    '';
 
     environment.etc."libvirt/qemu/${cfg.role}.xml".text = domainXml;
 
@@ -130,6 +179,25 @@ in
         User = "syoch";
         Group = "users";
         ExecStart = keyInstallScript;
+      };
+    };
+
+    systemd.services."agent-vm-gcroots-${cfg.role}" = {
+      description = "Register ${cfg.role} system generation as host GC root";
+      after = [ "nix-daemon.service" "agent-vm-${cfg.role}.service" ];
+      serviceConfig = {
+        Type = "oneshot";
+        User = "syoch";
+        Group = "users";
+        ExecStart = gcrootSyncScript;
+      };
+    };
+    systemd.timers."agent-vm-gcroots-${cfg.role}" = {
+      description = "Periodically sync ${cfg.role} host GC root";
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnBootSec = "2min";
+        OnUnitActiveSec = "15min";
       };
     };
   };

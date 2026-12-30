@@ -54,6 +54,27 @@ in
       allowedTCPPorts = [ 22 12002 ];
     };
 
+    # Shared Nix store (option b): the host owns /nix/store and its DB.
+    # Mount the host's store read-only via virtiofs already in the initrd so
+    # stage-2 (systemd et al.) can be loaded from it; all Nix commands talk
+    # to the host's nix-daemon over ssh-ng instead of a local daemon.
+    boot.initrd.kernelModules = [ "virtiofs" ];
+    fileSystems."/nix/store" = {
+      device = "ro-store";
+      fsType = "virtiofs";
+      neededForBoot = true;
+      options = [ "ro" ];
+    };
+    nix.settings = {
+      store = "ssh-ng://nix-ssh@${vm.gateway}";
+      sandbox = false;
+      substituters = lib.mkForce [ ];
+      trusted-substituters = lib.mkForce [ ];
+    };
+    systemd.sockets.nix-daemon.enable = false;
+    systemd.services.nix-daemon.enable = false;
+    systemd.services.nix-gc.enable = false;
+
     virtualisation.diskSize = vm.diskSize;
 
     # Compressed in-memory swap: the VMs previously ran with no swap, causing
@@ -86,6 +107,18 @@ in
         User git
         IdentityFile /home/syoch/.ssh/id_ed25519
         IdentitiesOnly yes
+    '';
+    # Root-only key for the host's nix.sshServe (ssh-ng remote store).
+    # The private half is installed out-of-band at /root/.ssh/nix-ssh (0600)
+    # by the shared-store migration; see docs/agent-vm-shared-store.md.
+    environment.etc."ssh/ssh_config.d/99-nix-store.conf".text = ''
+      Host ${vm.gateway}
+        User nix-ssh
+        IdentityFile /root/.ssh/nix-ssh
+        IdentitiesOnly yes
+        BatchMode yes
+        StrictHostKeyChecking accept-new
+        UserKnownHostsFile /root/.ssh/known_hosts_nix_store
     '';
     environment.etc."ssh/ssh_known_hosts".text = ''
       github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
