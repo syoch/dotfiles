@@ -64,6 +64,11 @@ echo "==> Attaching $disk via qemu-nbd"
 chmod u+w "$disk"
 modprobe nbd max_part=8
 qemu-nbd --connect="$nbd" --format=qcow2 --discard=on "$disk"
+# udev creates /dev/nbd0p* asynchronously after qemu-nbd attaches.
+for i in $(seq 1 50); do
+  [ -b "${nbd}p3" ] && break
+  sleep 0.2
+done
 rootPart="" espPart=""
 for p in "${nbd}p"*; do
   if blkid "$p" 2>/dev/null | grep -q 'LABEL="nixos"'; then rootPart="$p"; fi
