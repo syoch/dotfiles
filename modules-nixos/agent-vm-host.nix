@@ -48,7 +48,7 @@ let
       echo "agent-vm-gcroots-${cfg.role}: unexpected guest system path: $target" >&2
       exit 1
     fi
-    ${pkgs.sudo}/bin/sudo -n ${pkgs.nix}/bin/nix-store --add-root \
+    /run/wrappers/bin/sudo -n ${pkgs.nix}/bin/nix-store --add-root \
       /nix/var/nix/gcroots/agent-vm-${cfg.role}-system --realise "$target"
   '';
 
