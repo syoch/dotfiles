@@ -60,8 +60,8 @@ in
     openchamber = {
       enable = mkEnableOption ''
         OpenChamber web UI (prebuilt @openchamber/web npm tarball, see
-        packages/openchamber-prebuilt). Runs its bundled OpenCode server against
-        the same config dir as opencode.service.
+        packages/openchamber-prebuilt). Proxies the standalone opencode.service
+        on :12000 (external OpenCode server) against the same config dir.
       '';
 
       package = mkOption {
@@ -175,28 +175,26 @@ in
       Install.WantedBy = [ "default.target" ];
     };
 
-    # OpenChamber: a second web UI for the same opencode configuration. It
-    # starts its own managed OpenCode server (bundled in the package) on a
-    # loopback port and proxies it, so it needs the same basic auth password
-    # the API requires.
+    # OpenChamber: a second web UI proxying the standalone opencode.service on
+    # :12000 so both UIs share one OpenCode server instance and its live state.
     systemd.user.services.openchamber = mkIf cfg.openchamber.enable {
       Unit = {
         Description = "OpenChamber web UI for OpenCode";
-        # OpenChamber runs the OpenCode server bundled in its npm tarball
-        # (2.4.6, same version as opencode2) — no dependency on the
-        # standalone opencode.service.
-        After = [ "network.target" ];
+        Wants = [ "opencode.service" ];
+        After = [ "opencode.service" "network.target" ];
       };
       Service = {
         ExecStart = "${cfg.openchamber.package}/bin/openchamber serve --port ${toString cfg.openchamber.port} --foreground";
         Environment = [
-          # Read the same config as opencode.service so the custom V2
-          # plugins/tools (agents-bridge, memory, ghidra/wine MCP) are loaded.
+          # Read the same config as opencode.service for OpenChamber's own
+          # config/plugins inspection; the OpenCode server itself is external.
           "OPENCODE_CONFIG_DIR=%h/.config/opencode"
+          "OPENCODE_HOST=http://127.0.0.1:12000"
+          "OPENCODE_SKIP_START=true"
           "LANG=C.UTF-8"
           "NODE_ENV=production"
           "OPENCODE_SERVER_PASSWORD=${cfg.serverPassword}"
-          "OPENCHAMBER_UI_PASSWORD=syoch-oc" # temporary password (should not be commited).
+          "OPENCHAMBER_UI_PASSWORD=${cfg.serverPassword}"
         ];
         Restart = "on-failure";
         RestartSec = 5;

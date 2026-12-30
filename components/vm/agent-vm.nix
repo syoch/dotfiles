@@ -124,12 +124,14 @@ in
       };
     };
 
-    # OpenChamber web UI (bundled opencode server 2.4.6, same version pin).
+    # OpenChamber web UI, proxying the standalone opencode.service on :12000
+    # so both UIs talk to the same OpenCode server instance (and the same
+    # live session/event state) instead of spawning a second managed one.
     systemd.services.openchamber = {
       description = "OpenChamber web UI (agent VM)";
       wantedBy = [ "multi-user.target" ];
-      wants = [ "network-online.target" ];
-      after = [ "network-online.target" ];
+      wants = [ "opencode.service" "network-online.target" ];
+      after = [ "opencode.service" "network-online.target" ];
       serviceConfig = {
         ExecStart = "${pkgs.openchamber}/bin/openchamber serve --port 12002 --host 0.0.0.0 --foreground";
         User = "syoch";
@@ -144,6 +146,8 @@ in
         HOME = "/home/syoch";
         XDG_DATA_HOME = "/home/syoch/.local/share";
         OPENCODE_CONFIG_DIR = "/home/syoch/.config/opencode";
+        OPENCODE_HOST = "http://127.0.0.1:12000";
+        OPENCODE_SKIP_START = "true";
         OPENCODE_SERVER_PASSWORD = serverPassword;
         OPENCHAMBER_UI_PASSWORD = serverPassword;
         LANG = "C.UTF-8";
