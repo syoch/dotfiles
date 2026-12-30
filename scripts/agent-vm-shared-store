@@ -47,15 +47,18 @@ trap cleanup EXIT
 [ -f "$keyFile" ] || die "missing nix-ssh private key: $keyFile"
 [ ! -e "$backup" ] || die "rollback backup already exists: $backup"
 [ ! -e "$compact" ] || die "stale compact image: $compact"
-virsh domstate "$role" | grep -qx running || die "$role is not running"
+state=$(virsh domstate "$role" | head -1)
+[ "$state" = running ] || [ "$state" = "shut off" ] || die "$role in unexpected state: $state"
 
-echo "==> Stopping $role"
-virsh shutdown "$role"
-for i in $(seq 1 90); do
-  virsh domstate "$role" | grep -qx "shut off" && break
-  sleep 2
-done
-virsh domstate "$role" | grep -qx "shut off" || die "domain did not shut off"
+if [ "$state" = running ]; then
+  echo "==> Stopping $role"
+  virsh shutdown "$role"
+  for i in $(seq 1 90); do
+    virsh domstate "$role" | grep -qx "shut off" && break
+    sleep 2
+  done
+  virsh domstate "$role" | grep -qx "shut off" || die "domain did not shut off"
+fi
 
 echo "==> Keeping rollback copy at $backup"
 cp -a "$disk" "$backup"
