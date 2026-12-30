@@ -49,8 +49,8 @@ ed25519 key per VM. The private half lives root-only (`0600`) at
    ```bash
    toplevel=$(readlink -f /tmp/opencode/<role>-toplevel)
    initrd=$(readlink -f "$toplevel/initrd")
-   mkdir -p /tmp/opencode/<role>-initrd && (cd /tmp/opencode/<role>-initrd && xz -dc "$initrd" | cpio -id --quiet 2>/dev/null)
-   grep -rl 'ro-store' /tmp/opencode/<role>-initrd/etc/systemd/system/ || true
+   mkdir -p /tmp/opencode/<role>-initrd && (cd /tmp/opencode/<role>-initrd && zstd -dc "$initrd" | cpio -id --quiet 2>/dev/null)
+   grep -rl 'ro-store' /tmp/opencode/<role>-initrd/nix/store/*-initrd-fstab
    find /tmp/opencode/<role>-initrd -name 'virtiofs.ko*' -o -name 'fuse.ko*'
    ```
 4. Record pre-migration guest state for post-verification:
