@@ -2,63 +2,7 @@
 
 let
   cfg = config.services.portal-device-agent;
-  portalPkg = inputs.syoch-infra.packages.${pkgs.stdenv.hostPlatform.system}.portal;
   agentPkg = inputs.syoch-infra.packages.${pkgs.stdenv.hostPlatform.system}.portal-device-agent;
-  opencodeTool = "${portalPkg}/bin/portal-opencode-tool";
-
-  opencodeOperations = [
-    {
-      id = "opencode.feedback";
-      name = "Send Feedback";
-      group = "opencode";
-      description = "Inject a feedback prompt into a pinned OpenCode session";
-      command = [ opencodeTool "feedback" "--session-id" "{session_id}" "--prompt" "{prompt}" ];
-      shell = false;
-      timeout_seconds = 30;
-      params_schema = {
-        type = "object";
-        required = [ "session_id" "prompt" ];
-        properties = {
-          session_id = { type = "string"; title = "Session ID"; };
-          prompt = { type = "string"; title = "Prompt"; ui_hint = { widget = "textarea"; }; };
-        };
-      };
-      ui_hint = { kind = "form"; label = "Send Feedback"; };
-    }
-    {
-      id = "opencode.list_sessions";
-      name = "List Sessions";
-      group = "opencode";
-      description = "List OpenCode sessions for a directory";
-      command = [ opencodeTool "list-sessions" "--directory" "{directory}" ];
-      shell = false;
-      params_schema = {
-        type = "object";
-        properties = { directory = { type = "string"; title = "Directory (optional)"; }; };
-      };
-      ui_hint = { kind = "form"; label = "List Sessions"; };
-    }
-    {
-      id = "opencode.webui_url";
-      name = "WebUI URL";
-      group = "opencode";
-      description = "Report the OpenCode WebUI base URL and server key";
-      command = [ opencodeTool "webui-url" ];
-      shell = false;
-      params_schema = { type = "object"; properties = { }; };
-      ui_hint = { kind = "button"; label = "WebUI URL"; };
-    }
-    {
-      id = "traits.opencode-bridge";
-      name = "OpenCode Bridge Trait";
-      group = "opencode";
-      description = "Advertise the opencode-bridge operation keys and WebUI info";
-      command = [ opencodeTool "traits" ];
-      shell = false;
-      params_schema = { type = "object"; properties = { }; };
-      ui_hint = { kind = "button"; label = "Traits"; };
-    }
-  ];
 
   agentConfig = {
     device_id = cfg.deviceId;
@@ -66,7 +10,7 @@ let
     server_url = cfg.serverUrl;
     bootstrap_token_file = cfg.bootstrapTokenFile;
     credentials_file = "${cfg.stateDirectory}/credentials.json";
-    operations = opencodeOperations ++ cfg.extraOperations;
+    operations = cfg.extraOperations;
   };
 
   configFile = pkgs.writeText "portal-device-agent.json" (builtins.toJSON agentConfig);
@@ -77,31 +21,19 @@ in
 
     deviceId = lib.mkOption {
       type = lib.types.str;
-      default = "opencode-bridge";
+      default = "portal-device";
       description = "Control-plane device id.";
     };
 
     displayName = lib.mkOption {
       type = lib.types.str;
-      default = "OpenCode Bridge";
+      default = "Portal Device Agent";
     };
 
     serverUrl = lib.mkOption {
       type = lib.types.str;
       default = "https://portal.syoch.org";
       description = "Portal base URL reachable without Cloudflare Access (VPN / tailnet).";
-    };
-
-    opencodeUrl = lib.mkOption {
-      type = lib.types.str;
-      default = "http://127.0.0.1:12000";
-      description = "Local OpenCode server base URL (passed to portal-opencode-tool).";
-    };
-
-    webuiBaseUrl = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      description = "Browser-facing OpenCode WebUI base URL (defaults to opencodeUrl).";
     };
 
     bootstrapTokenFile = lib.mkOption {
@@ -134,14 +66,12 @@ in
 
   config = lib.mkIf cfg.enable {
     systemd.services.portal-device-agent = {
-      description = "Portal device agent (${
-        cfg.deviceId
-      }: opencode-bridge + configured operations)";
+      description = "Portal device agent (${cfg.deviceId}: configured operations)";
       after = [ "network-online.target" "sops-nix.service" ];
       wants = [ "network-online.target" ];
       wantedBy = [ "multi-user.target" ];
 
-      path = [ agentPkg portalPkg pkgs.bash pkgs.coreutils ] ++ cfg.extraPath;
+      path = [ agentPkg pkgs.bash pkgs.coreutils ] ++ cfg.extraPath;
 
       serviceConfig = {
         Type = "simple";
@@ -154,8 +84,6 @@ in
         RestartSec = 5;
 
         Environment = [
-          "OPENCODE_URL=${cfg.opencodeUrl}"
-          "OPENCODE_WEBUI_BASE_URL=${if cfg.webuiBaseUrl != null then cfg.webuiBaseUrl else cfg.opencodeUrl}"
           "XDG_RUNTIME_DIR=/run/user/1000"
         ];
 

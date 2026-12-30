@@ -16,7 +16,7 @@
     mode = "0400";
   };
 
-  # One-time bootstrap token for the portal OpenCode bridge.
+  # One-time bootstrap token for the portal device agent.
   # The value is issued by `portal-manage control issue-bootstrap-token` on the
   # portal host and only needs to be present until the bridge registers once
   # (credentials are then persisted under /var/lib/portal-opencode-bridge).

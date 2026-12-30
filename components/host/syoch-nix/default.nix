@@ -63,12 +63,10 @@
 
   services.cloudflared.enable = true;
 
-  # Portal device agent: one generic agent per device. It exposes the OpenCode
-  # feedback operations (via portal-opencode-tool) plus any local operations.
+  # Portal device agent: one generic agent per device, exposing only local
+  # operations (no OpenCode integration).
   services.portal-device-agent = {
     enable = true;
-    opencodeUrl = "http://10.42.225.5:12000";
-    webuiBaseUrl = "https://opencode.syoch.org";
     bootstrapTokenFile = config.sops.secrets."portal-opencode-bridge-token".path;
     extraPath = [ pkgs.hyprland ];
     deviceId = "syoch-laptop";
