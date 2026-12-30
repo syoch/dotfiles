@@ -66,7 +66,7 @@ in
       options = [ "ro" ];
     };
     nix.settings = {
-      store = "ssh-ng://nix-ssh@${vm.gateway}";
+      store = "ssh-ng://nix-ssh@${vm.gateway}?ssh-key=/root/.ssh/nix-ssh";
       sandbox = false;
       substituters = lib.mkForce [ ];
       trusted-substituters = lib.mkForce [ ];

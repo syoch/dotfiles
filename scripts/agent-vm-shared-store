@@ -123,6 +123,8 @@ hostKey=/etc/ssh/ssh_host_ed25519_key.pub
   printf '%s ' "$gateway"
   cat "$hostKey"
 } > "$mnt/root/.ssh/known_hosts_nix_store"
+# Nix's ssh-ng client reads ~/.ssh/known_hosts (not UserKnownHostsFile).
+cp "$mnt/root/.ssh/known_hosts_nix_store" "$mnt/root/.ssh/known_hosts"
 
 echo "==> Discarding freed blocks and compacting qcow2"
 sync
