@@ -45,7 +45,6 @@ trap cleanup EXIT
 
 [ -e "$toplevel/init" ] || die "guest system toplevel has no /init: $toplevel"
 [ -f "$keyFile" ] || die "missing nix-ssh private key: $keyFile"
-[ ! -e "$backup" ] || die "rollback backup already exists: $backup"
 [ ! -e "$compact" ] || die "stale compact image: $compact"
 state=$(virsh domstate "$role" | head -1)
 [ "$state" = running ] || [ "$state" = "shut off" ] || die "$role in unexpected state: $state"
@@ -60,8 +59,13 @@ if [ "$state" = running ]; then
   virsh domstate "$role" | grep -qx "shut off" || die "domain did not shut off"
 fi
 
-echo "==> Keeping rollback copy at $backup"
-cp -a "$disk" "$backup"
+if [ -e "$backup" ]; then
+  qemu-img check "$backup" >/dev/null || die "existing rollback backup is corrupt: $backup"
+  echo "==> Reusing verified rollback copy at $backup"
+else
+  echo "==> Keeping rollback copy at $backup"
+  cp -a "$disk" "$backup"
+fi
 
 echo "==> Attaching $disk via qemu-nbd"
 chmod u+w "$disk"
