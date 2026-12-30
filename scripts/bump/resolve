@@ -232,8 +232,12 @@ else
   command -v "$bun" >/dev/null || die "bun not found: $bun"
   lock_dir=$work/lock
   mkdir -p "$lock_dir"
-  tar xzf "$oc_tarball" -C "$lock_dir" --strip-components=1 package/package.json ||
-    die 'could not unpack package.json for the lockfile'
+  # packages/openchamber-prebuilt installs only runtime dependencies, so the
+  # lockfile is generated from those too. Upstream's devDependencies can point
+  # at unpublished workspace packages (e.g. @openchamber/account-core@2.9.0),
+  # which makes bun resolve 404 even with --production. Keep this in sync with
+  # the jq filter in packages/openchamber-prebuilt/default.nix.
+  jq 'del(.devDependencies)' "$pkg_dir/package.json" >"$lock_dir/package.json"
   (
     cd "$lock_dir"
     HOME=$lock_dir/.home BUN_INSTALL_CACHE_DIR=$lock_dir/.bun-cache \

@@ -1,14 +1,14 @@
 {
   "openchamber": {
-    "version": "2.9.1",
-    "url": "https://registry.npmjs.org/@openchamber/web/-/web-2.9.1.tgz",
-    "hash": "sha256-F7XyrHilPD/iDI3RqR+73FNQ+zh8H148x1ZShGnwvk4=",
-    "depsHash": "sha256-EkEnUbpLE0jq87MVSmeAVr5H7P4JZnJVDW43PjR+KLU="
+    "version": "2.12.1",
+    "url": "https://registry.npmjs.org/@openchamber/web/-/web-2.12.1.tgz",
+    "hash": "sha256-8mvVZp+GV0Co29I6C1RdB68EckgLCAXH3yD/P+zjg6o=",
+    "depsHash": "sha256-6LZFu79apdsllBG6tsk5bxEEVwwdv9u1ta6zSkvovNc="
   },
   "opencode": {
-    "version": "2.4.6",
-    "url": "https://github.com/anomalyco/opencode/releases/download/v2.4.6/opencode-linux-x64.tar.gz",
-    "hash": "sha256-/qAyNv6CXJ/N6+h53CJ9iAMVgGVnafs4dCzN18zpD6k="
+    "version": "2.6.7",
+    "url": "https://github.com/anomalyco/opencode/releases/download/v2.6.7/opencode-linux-x64.tar.gz",
+    "hash": "sha256-Uoyo8x4SYKwS46GJgidjf+xSVP0ChvC1bb50C4uochc="
   },
   "bun": {
     "minVersion": "1.4.4"

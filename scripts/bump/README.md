@@ -47,7 +47,8 @@ independent bump could not build anyway.
   dependencies. It can only come from Nix: `resolve` builds the dependency
   derivation with a fake hash and takes the hash Nix reports, which is why it
   needs the same Bun the package builds with (`openchamber.passthru.bun`).
-- `bun.lock` — regenerated from the new tarball's `package.json` with
+- `bun.lock` — regenerated from the new tarball's `package.json` (with
+  `devDependencies` removed, matching `packages/openchamber-prebuilt`) with
   `bun install --lockfile-only`. It is only regenerated when the tarball
   actually changed; re-resolving an unchanged tarball would only churn `^`
   ranges against today's registry.

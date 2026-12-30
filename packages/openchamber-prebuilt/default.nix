@@ -51,13 +51,14 @@ let
   # bun.lock was generated from this tarball's package.json and is what keeps
   # the dependency tree identical across rebuilds; without it a publish in any
   # "^" range would change node_modules and break the fixed output hash.
-  # Both it and outputHash are written by scripts/bump/apply; regenerate by
-  # hand with: bun install --production --lockfile-only
+  # Both it and outputHash are written by scripts/bump/apply; regenerate with
+  # scripts/bump/resolve, which strips devDependencies before generating the
+  # lockfile (upstream devDependencies can point at unpublished packages).
   bunDeps = stdenv.mkDerivation {
     pname = "openchamber-web-deps";
     inherit version src;
 
-    nativeBuildInputs = [ bun ];
+    nativeBuildInputs = [ bun jq ];
 
     outputHashMode = "recursive";
     outputHashAlgo = "sha256";
@@ -69,6 +70,10 @@ let
     buildPhase = ''
       runHook preBuild
       cp ${bunLockFile} bun.lock
+      # Match scripts/bump/resolve: devDependencies are not installed and may
+      # reference unpublished packages, so they must not be in package.json.
+      jq 'del(.devDependencies)' package.json > package.json.tmp
+      mv package.json.tmp package.json
       export HOME="$TMPDIR"
       export BUN_INSTALL_CACHE_DIR="$TMPDIR/bun-cache"
       # --ignore-scripts: native addons (node-pty, @parcel/watcher, sherpa-onnx,
