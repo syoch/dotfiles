@@ -33,9 +33,14 @@ $D/config/agents/skills/opencode/token-usage-report/scripts/token-report --days 
 （実測: 50 セッション / 56MB を取得して返却 1KB 未満、3 秒）。
 
 ```js
-const auth = "Basic " + btoa("opencode:<OPENCODE_SERVER_PASSWORD>");
-const base = "http://127.0.0.1:12000";
-const get = async (p) => (await fetch(base + p, { headers: { Authorization: auth } })).json();
+const base = "http://127.0.0.1:12002";
+const auth = await fetch(base + "/auth/session", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ password: OPENCHAMBER_UI_PASSWORD }),
+});
+const cookie = auth.headers.get("set-cookie")?.split(";")[0];
+const get = async (p) => (await fetch(base + p, { headers: { Cookie: cookie } })).json();
 
 const list = (await get("/api/session")).data;
 const tools = {};
@@ -47,8 +52,8 @@ for (const s of list) {
 return tools;   // 集計だけ返す（生データは返さない）
 ```
 
-パスワードは `modules-hm/apps/opencode.nix` の `serverPassword`（固定値）。
-skill 本文には書かない。
+パスワードは `components/vm/agent-vm.nix` の `serverPassword`
+（`OPENCHAMBER_UI_PASSWORD` として同じ固定値）。skill 本文には書かない。
 
 ## 出力の読み方
 
@@ -71,7 +76,7 @@ skill 本文には書かない。
 
 - API の `/api/session/<id>/message` は **1 セッション 200 件まで**。`offset` は無視される
   （200/199/50 のどれでも同じ先頭ページが返る）。長いセッションの古い部分は取れない
-- API は **basic auth 必須**（`opencode:<password>`）。ローカルでも 401 になる
+- API は **OpenChamber UI 認証必須**（`POST /auth/session` のセッション Cookie）。Basic auth は受け付けずローカルでも 401 になる
 - `metadata.output` が無い呼び出しが多い（`status,truncated,exit` のみ）。出力量は過小評価
 - DB 版は `part` を読むので **10-17 以降は 0 件**になる。数字が急に減ったらまずこれを疑う
 - DB は 3.6GB 級。必ず読み取り専用（`mode=ro`）で開く

@@ -171,37 +171,33 @@ nixpkgs-unstable's Bun (>= 1.4.4). Replacing the upstream source build turned
 an ~65-minute rebuild per bump into ~20 seconds.
 
 The tarball ships a bundled OpenCode server matching its `@opencode/client`
-pin, but both the agent VM units (`components/vm/agent-vm.nix`) and
-`hm-module.opencode.openchamber` run OpenChamber in **external-server mode**:
-it proxies the standalone `opencode.service` on `127.0.0.1:12000` instead of
-spawning its own managed server, so both UIs share one OpenCode process, its
-SSE event stream, and its in-memory state. Both versions still live in
+pin, and both the agent VM units (`components/vm/agent-vm.nix`) and
+`hm-module.opencode.openchamber` run OpenChamber in **fully managed mode**:
+OpenChamber spawns exactly one OpenCode child on its own loopback port (no
+standalone `opencode.service`, no `:12000` pin). Both versions still live in
 `nix/versions.json`; `.github/workflows/bump.yml` keeps them current.
 
 ```
 ExecStart = <openchamber>/bin/openchamber serve --port 12002 --foreground
 Environment = OPENCODE_CONFIG_DIR=%h/.config/opencode
-              OPENCODE_HOST=http://127.0.0.1:12000
-              OPENCODE_SKIP_START=true
               OPENCODE_SERVER_PASSWORD=<serverPassword>
               OPENCHAMBER_UI_PASSWORD=<serverPassword>
-Wants/After = opencode.service
 ```
 
-- `OPENCODE_HOST` (full URL with explicit port, no path) + `OPENCODE_SKIP_START=true`
-  select the external server; `After=opencode.service` avoids a startup race.
-- `OPENCODE_SERVER_PASSWORD` is forwarded as `Authorization: Basic opencode:<password>`
-  to `:12000`; `OPENCHAMBER_UI_PASSWORD` protects the web UI itself.
-- `OPENCODE_CONFIG_DIR` still points at the same config as `opencode.service`,
-  so the custom V2 plugins/tools (agents-bridge, memory, ghidra/wine MCP) are
-  loaded by the single shared OpenCode server.
-- Trade-off: OpenChamber's injected `openchamber` agent tool, permission hook,
-  session-title hook, agent-shell-env, and managed system-prompt optimizer are
-  only injected into a managed server, not an external one (documented in the
-  upstream README).
-- Verify with `curl -u opencode:<serverPassword> localhost:12002/api/opencode/compatibility`
-  → `{"state":"compatible","installation":"external",…}` and
-  `/api/info` → same `pid` and `urls` as `:12000`.
+- `OPENCODE_SERVER_PASSWORD` is pinned for the managed OpenCode child's API;
+  `OPENCHAMBER_UI_PASSWORD` protects the `:12002` web UI (auth via
+  `POST /auth/session` → session cookie; HTTP Basic auth is not accepted).
+- `OPENCODE_CONFIG_DIR` points at `~/.config/opencode` so the custom V2
+  plugins/tools (agents-bridge, memory, ghidra/wine MCP) stay visible.
+- Managed-mode trade-offs (intentional): `-opencode.tool.codemode-agents` is
+  disabled, so `agent()`/`llm()`/`structured_output` are unavailable (fan-out
+  goes through `openchamber_workflow`), and the headless built-in browser is
+  disabled (Playwright MCP covers browser automation). OpenChamber's injected
+  `openchamber` agent tool, permission hook, session-title hook, and
+  agent-shell-env are active.
+- Verify with `POST /auth/session` cookie then
+  `GET /api/opencode/compatibility` →
+  `{"state":"compatible","installation":"bundled",…}` and `/api/info`.
 
 ### Bumping
 

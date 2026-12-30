@@ -10,7 +10,7 @@ n=$(jq '.models | length' <<<"$body")
 [ "$n" -ge 1 ] || { echo "stub returned no models"; exit 1; }
 
 # GET only (never a mutating method in a negative test)
-if curl -m 2 -fsS http://127.0.0.1:12000/ >/dev/null 2>&1; then
+if curl -m 2 -fsS http://127.0.0.1:12002/ >/dev/null 2>&1; then
   echo "ISOLATION BROKEN: the host is reachable from the venue network"
   exit 1
 fi

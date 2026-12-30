@@ -51,7 +51,7 @@ in
 
     networking.firewall = {
       enable = true;
-      allowedTCPPorts = [ 22 12000 12002 ];
+      allowedTCPPorts = [ 22 12002 ];
     };
 
     virtualisation.diskSize = vm.diskSize;
@@ -99,39 +99,13 @@ in
       jq
     ];
 
-    # OpenCode API server (same config/plugins/MCP as the former host service).
-    systemd.services.opencode = {
-      description = "OpenCode API (agent VM)";
-      wantedBy = [ "multi-user.target" ];
-      wants = [ "network-online.target" ];
-      after = [ "network-online.target" ];
-      serviceConfig = {
-        ExecStart = "${pkgs.opencode2}/bin/opencode serve --hostname 0.0.0.0 --port 12000";
-        User = "syoch";
-        Group = "users";
-        WorkingDirectory = "/home/syoch";
-        Restart = "on-failure";
-        RestartSec = 5;
-        MemoryHigh = "1G";
-        MemoryMax = "1400M";
-      };
-      environment = {
-        HOME = "/home/syoch";
-        XDG_DATA_HOME = "/home/syoch/.local/share";
-        OPENCODE_CONFIG_DIR = "/home/syoch/.config/opencode";
-        OPENCODE_SERVER_PASSWORD = serverPassword;
-        LANG = "C.UTF-8";
-      };
-    };
-
-    # OpenChamber web UI, proxying the standalone opencode.service on :12000
-    # so both UIs talk to the same OpenCode server instance (and the same
-    # live session/event state) instead of spawning a second managed one.
+    # OpenChamber web UI; it spawns and manages its own OpenCode child
+    # (no standalone opencode.service, no :12000 pin).
     systemd.services.openchamber = {
       description = "OpenChamber web UI (agent VM)";
       wantedBy = [ "multi-user.target" ];
-      wants = [ "opencode.service" "network-online.target" ];
-      after = [ "opencode.service" "network-online.target" ];
+      wants = [ "network-online.target" ];
+      after = [ "network-online.target" ];
       serviceConfig = {
         ExecStart = "${pkgs.openchamber}/bin/openchamber serve --port 12002 --host 0.0.0.0 --foreground";
         User = "syoch";
@@ -146,8 +120,6 @@ in
         HOME = "/home/syoch";
         XDG_DATA_HOME = "/home/syoch/.local/share";
         OPENCODE_CONFIG_DIR = "/home/syoch/.config/opencode";
-        OPENCODE_HOST = "http://127.0.0.1:12000";
-        OPENCODE_SKIP_START = "true";
         OPENCODE_SERVER_PASSWORD = serverPassword;
         OPENCHAMBER_UI_PASSWORD = serverPassword;
         LANG = "C.UTF-8";

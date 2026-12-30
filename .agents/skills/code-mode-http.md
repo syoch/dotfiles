@@ -17,13 +17,20 @@ description: Use when investigating or operating opencode (or any HTTP service) 
 
 1. まず `execute` の中で `search({query:"..."})` を呼び、必要なツールが本当にあるか確認する
    （カタログは部分集合。推測でパスを書かない）
-2. HTTP は `fetch` で直接。opencode は basic auth 必須：
+2. HTTP は `fetch` で直接。OpenChamber `:12002` は UI セッション Cookie 必須
+   （Basic auth は不可）:
    ```js
-   const auth = "Basic " + btoa("opencode:<OPENCODE_SERVER_PASSWORD>");
-   const get = async (p) => (await fetch("http://127.0.0.1:12000" + p,
-     { headers: { Authorization: auth } })).json();
+   const base = "http://127.0.0.1:12002";
+   const auth = await fetch(base + "/auth/session", {
+     method: "POST",
+     headers: { "Content-Type": "application/json" },
+     body: JSON.stringify({ password: OPENCHAMBER_UI_PASSWORD }),
+   });
+   const cookie = auth.headers.get("set-cookie")?.split(";")[0];
+   const get = async (p) => (await fetch(base + p, { headers: { Cookie: cookie } })).json();
    ```
-   パスワードは `modules-hm/apps/opencode.nix` の `serverPassword`。skill に直書きしない。
+   パスワードは `components/vm/agent-vm.nix` の `serverPassword`
+   （`OPENCHAMBER_UI_PASSWORD` として同じ値）。skill に直書きしない。
 3. 並列取得は 5–6 本ずつ（`Promise.all` をバッチで回す）。50 セッションで 3 秒程度
 4. **集計してから返す**。生データを return すると context を食い、シェル版と変わらなくなる
 
@@ -64,7 +71,7 @@ tool 要素は `{type:"tool", name, state:{status,input,metadata}}`。
 
 - **`offset` が効かない**ので、1 セッション 200 メッセージより古い履歴は API から取れない
 - `state.metadata.output` が無い呼び出しが多い（`status,truncated,exit` のみ）。出力量は過小評価
-- 認証なしは 401（ローカルでも）。`btoa` で `opencode:<password>` を組む
+- 認証なしは 401（ローカルでも）。`POST /auth/session` で `Set-Cookie` を取り、以降 `Cookie` ヘッダで送る
 - FS もサブプロセスも無いので、`nix` / `git` / `sqlite3` は呼べない → シェルに委譲
 - 大量 fetch はメモリと時間を食う。数百 MB 級は分割するか CLI にする
 - 監視系（`systemctl` 等）は無い。サービス状態は HTTP 応答かシェル側で見る

@@ -1,21 +1,41 @@
 #!/usr/bin/env bash
-# The local opencode plugins are loaded and active.
+# The local opencode plugins are loaded and active on OpenChamber's :12002 API.
 #
 # Two facts about /api/plugin drive this check:
 #   * ?directory=<root> is required (without it the list is empty), and
 #   * the first request for a directory triggers a *lazy* plugin load, so the
 #     response can come back before the local plugins are active — hence the
 #     retry loop below (a cold directory otherwise looks like "no plugins").
+#
+# :12002 uses OpenChamber UI auth (POST /auth/session -> session cookie), not
+# HTTP basic auth.
 set -euo pipefail
 result="${1:-}"
 root="${CHECK_ROOT:-$PWD}"
-want="agents-bridge dotfiles-tools restart"
+want="agents-bridge"
+base="http://127.0.0.1:12002"
 
-pw=$(systemctl --user show opencode.service -p Environment --value 2>/dev/null \
-  | tr ' ' '\n' | sed -n 's/^OPENCODE_SERVER_PASSWORD=//p' | head -1)
+pw="${OPENCHAMBER_UI_PASSWORD:-}"
 if [ -z "$pw" ]; then
-  echo "opencode.service has no OPENCODE_SERVER_PASSWORD (service running?)"
+  for scope in system user; do
+    if [ "$scope" = user ]; then flag=(--user); else flag=(); fi
+    pw=$(systemctl "${flag[@]}" show openchamber.service -p Environment --value 2>/dev/null \
+      | tr ' ' '\n' | sed -n 's/^OPENCHAMBER_UI_PASSWORD=//p' | head -1) || true
+    [ -n "$pw" ] && break
+  done
+fi
+if [ -z "$pw" ]; then
+  echo "openchamber.service has no OPENCHAMBER_UI_PASSWORD (service running?)"
   exit 77
+fi
+
+jar="$(mktemp "${TMPDIR:-/tmp}/plugin-load-cookies.XXXXXX")"
+trap 'rm -f "$jar"' EXIT
+if ! curl -fsS --max-time 10 -c "$jar" -X POST \
+  -H 'Content-Type: application/json' \
+  -d "{\"password\":\"$pw\"}" "$base/auth/session" >/dev/null; then
+  echo "OpenChamber UI auth failed at $base/auth/session"
+  exit 1
 fi
 
 json=""
@@ -23,9 +43,9 @@ have=""
 missing="$want"
 inactive="0"
 for _attempt in $(seq 1 12); do
-  json=$(curl -fsS --max-time 10 -u "opencode:$pw" \
-    "http://127.0.0.1:12000/api/plugin?directory=$root") \
-    || { echo "opencode API not reachable at http://127.0.0.1:12000"; exit 1; }
+  json=$(curl -fsS --max-time 10 -b "$jar" \
+    "$base/api/plugin?directory=$root") \
+    || { echo "OpenChamber API not reachable at $base"; exit 1; }
   have=$(jq -r '[.data[] | select(.source.type=="local") | .id] | sort | join(" ")' <<<"$json")
   inactive=$(jq -r '[.data[] | select(.state.status != "active") | .id] | length' <<<"$json")
   missing=""
@@ -49,7 +69,8 @@ if [ "$inactive" != "0" ]; then
 fi
 
 if [ -n "$result" ]; then
-  jq -n --arg plugins "$have" \
-    '{message:"3 local plugins active", evidence:{local:3, plugins:$plugins}}' > "$result"
+  local_count=$(wc -w <<<"$have")
+  jq -n --argjson local "$local_count" --arg plugins "$have" \
+    '{message:"\($local) local plugins active", evidence:{local:$local, plugins:$plugins}}' > "$result"
 fi
 echo "local plugins: $have"

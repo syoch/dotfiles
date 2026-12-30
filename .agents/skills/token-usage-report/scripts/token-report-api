@@ -9,17 +9,18 @@ event ストアに圧縮保存する）ため、直近の計測はこちらが�
   token-report-api --days 3
   token-report-api --top 20
   token-report-api --json         # 機械可読
-  token-report-api --base http://127.0.0.1:12000
+  token-report-api --base http://127.0.0.1:12002
 
-認証は OPENCODE_SERVER_PASSWORD、無ければ
-`systemctl --user show opencode.service -p Environment` から拾う。
+認証は OpenChamber UI パスワード（OPENCHAMBER_UI_PASSWORD）、無ければ
+`systemctl show openchamber.service -p Environment` から拾い、
+`POST /auth/session` で取得したセッション Cookie を使う。
 
 制約: /api/session/<id>/message は **1 セッション 200 メッセージまで**
 （offset は無視される）。長いセッションの古い部分は取れない。
 """
 import argparse
-import base64
 import collections
+import http.cookiejar
 import json
 import os
 import re
@@ -37,28 +38,41 @@ ENV_SETUP = re.compile(r"(^|&&\s*|;\s*)(export\s+[A-Za-z_]|[A-Za-z_][A-Za-z0-9_]
 
 
 def password():
-    pw = os.environ.get("OPENCODE_SERVER_PASSWORD")
+    pw = os.environ.get("OPENCHAMBER_UI_PASSWORD")
     if pw:
         return pw
-    try:
-        out = subprocess.run(
-            ["systemctl", "--user", "show", "opencode.service", "-p", "Environment"],
-            capture_output=True, text=True, timeout=10,
-        ).stdout
-    except Exception as e:
-        raise SystemExit(f"cannot read service environment: {e}")
-    m = re.search(r"OPENCODE_SERVER_PASSWORD=(\S+)", out)
-    if not m:
-        raise SystemExit("OPENCODE_SERVER_PASSWORD not found (set it or start opencode.service)")
-    return m.group(1)
+    for flag in ([], ["--user"]):
+        try:
+            out = subprocess.run(
+                ["systemctl", *flag, "show", "openchamber.service", "-p", "Environment"],
+                capture_output=True, text=True, timeout=10,
+            ).stdout
+        except Exception:
+            continue
+        m = re.search(r"OPENCHAMBER_UI_PASSWORD=(\S+)", out)
+        if m:
+            return m.group(1)
+    raise SystemExit("OPENCHAMBER_UI_PASSWORD not found (set it or start openchamber.service)")
 
 
 def make_client(base, pw):
-    token = base64.b64encode(f"opencode:{pw}".encode()).decode()
+    jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    body = json.dumps({"password": pw}).encode()
+    req = urllib.request.Request(
+        base + "/auth/session", data=body,
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with opener.open(req, timeout=15) as r:
+            auth = json.loads(r.read().decode())
+    except urllib.error.HTTPError as e:
+        raise SystemExit(f"OpenChamber UI auth failed at {base}/auth/session: {e.code}")
+    if not auth.get("authenticated"):
+        raise SystemExit("OpenChamber UI auth rejected the password")
 
     def get(path):
-        req = urllib.request.Request(base + path, headers={"Authorization": f"Basic {token}"})
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with opener.open(base + path, timeout=60) as r:
             return json.loads(r.read().decode())
 
     return get
@@ -74,7 +88,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--days", type=int, default=14)
     ap.add_argument("--top", type=int, default=12)
-    ap.add_argument("--base", default=os.environ.get("OPENCODE_BASE", "http://127.0.0.1:12000"))
+    ap.add_argument("--base", default=os.environ.get("OPENCODE_BASE", "http://127.0.0.1:12002"))
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
 

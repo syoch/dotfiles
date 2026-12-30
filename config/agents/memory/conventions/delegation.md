@@ -24,7 +24,10 @@
 
 - **resume（same-session）を優先**: 同じ `sessionID` で再開すれば履歴・文脈が継がる。成果ゼロで死んだ場合も resume が効率的。
 - **fresh spawn は resume 不能なときだけ**: セッションが無い / 破損 / resume 失敗。新 brief は完全に書き直す。
-- **interrupt**: `curl -u "opencode:$SP" -X POST http://127.0.0.1:12000/api/session/<id>/interrupt`。新 spawn を止めて旧セッションを再開する時に使う。
+- **interrupt**: OpenChamber `:12002` の UI セッション Cookie を使う
+  （`curl -c "$jar" -X POST -H 'Content-Type: application/json' -d '{"password":"'"$OPENCHAMBER_UI_PASSWORD"'"}' http://127.0.0.1:12002/auth/session` の後
+  `curl -b "$jar" -X POST http://127.0.0.1:12002/api/session/<id>/interrupt`）。
+  新 spawn を止めて旧セッションを再開する時に使う。
 - 同一モデルで連続失敗したら別モデルへ切り替える（同一 `sessionID` へのフォローアップで `model` だけ変えれば進捗は保たれる）。
 
 ## 通知と意味論（opencode2・落とし穴）

@@ -49,19 +49,19 @@ in
       default = "HVSetRjgsqIV9ttSIKCGDPKiF8dGreBf";
       description = ''
         Fixed HTTP basic auth password for the opencode server
-        (OPENCODE_SERVER_PASSWORD). OpenCode V2 requires basic auth on its own
+        (OPENCODE_SERVER_PASSWORD) and as OpenChamber's UI password
+        (OPENCHAMBER_UI_PASSWORD). OpenCode V2 requires basic auth on its own
         API and generates a random password on every start when none is given,
-        so a fixed value is what lets the local clients (the desktop nginx
-        vhost, the Talk receiver on sv01) authenticate without scraping the
-        journal.
+        so a fixed value is what lets local clients and checks authenticate
+        without scraping the journal.
       '';
     };
 
     openchamber = {
       enable = mkEnableOption ''
         OpenChamber web UI (prebuilt @openchamber/web npm tarball, see
-        packages/openchamber-prebuilt). Proxies the standalone opencode.service
-        on :12000 (external OpenCode server) against the same config dir.
+        packages/openchamber-prebuilt). Spawns and manages its own OpenCode
+        server child; no standalone opencode.service.
       '';
 
       package = mkOption {
@@ -175,22 +175,18 @@ in
       Install.WantedBy = [ "default.target" ];
     };
 
-    # OpenChamber: a second web UI proxying the standalone opencode.service on
-    # :12000 so both UIs share one OpenCode server instance and its live state.
+    # OpenChamber: runs its own managed OpenCode server child on a loopback
+    # port chosen by OpenChamber; no standalone opencode.service or port pin.
     systemd.user.services.openchamber = mkIf cfg.openchamber.enable {
       Unit = {
         Description = "OpenChamber web UI for OpenCode";
-        Wants = [ "opencode.service" ];
-        After = [ "opencode.service" "network.target" ];
+        After = [ "network.target" ];
       };
       Service = {
         ExecStart = "${cfg.openchamber.package}/bin/openchamber serve --port ${toString cfg.openchamber.port} --foreground";
         Environment = [
-          # Read the same config as opencode.service for OpenChamber's own
-          # config/plugins inspection; the OpenCode server itself is external.
+          # Expose the same config dir for plugin/tool/MCP inspection.
           "OPENCODE_CONFIG_DIR=%h/.config/opencode"
-          "OPENCODE_HOST=http://127.0.0.1:12000"
-          "OPENCODE_SKIP_START=true"
           "LANG=C.UTF-8"
           "NODE_ENV=production"
           "OPENCODE_SERVER_PASSWORD=${cfg.serverPassword}"
